@@ -11,6 +11,9 @@
 }
 
 @theme {
+  /* Ab hier passt das Suchfeld neben die komplette Desktop-Navigation */
+  --breakpoint-nav: 75rem;
+
   --color-paper: #fbfaf8;
   --color-surface: #ffffff;
   --color-ink: #1c1e26;
