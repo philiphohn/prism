@@ -26,6 +26,7 @@ Weitere Befehle:
 | `npm run ingest -- status` | Abrufzustand je Feed (HTTP-Status, nächster Abruf, Fehler) |
 | `npm run ingest -- show` | Erkannte Themen **mit Überschriften**, nur lokal im Terminal, zum Prüfen der Bündelung |
 | `npm run ingest -- export` | Themen neu bündeln, ohne abzurufen |
+| `npm run ingest -- paare` / `bewerten` | Bündelung an bewerteten Artikelpaaren messen, siehe [Bündelung messen](#bündelung-messen) |
 | `npm run ingest -- --no-test poll` | nur Kernquellen, ohne `sources-test.toml` |
 
 Voraussetzung ist Python 3.11 oder neuer. Tests: `cd ingest && .venv/bin/python -m unittest discover -s tests -t .`
@@ -95,12 +96,31 @@ Es wird kein Sprachmodell verwendet. Der Ablauf:
    - Deutsche Endungen werden leicht gekürzt.
    - Stoppwörter und interne CMS-Schlagworte fallen weg, etwa „Team First“ oder „2news“.
 2. **Gewichtung** nach TF-IDF über alle Artikel der letzten 48 Stunden.
-3. **Bündeln:** Jeder Artikel wird in zeitlicher Reihenfolge dem ähnlichsten Thema zugeordnet (Kosinus-Ähnlichkeit ≥ 0,32), sonst eröffnet er ein neues. Danach werden sehr ähnliche Themen zusammengeführt.
+3. **Bündeln:** Jeder Artikel wird in zeitlicher Reihenfolge dem ähnlichsten Thema zugeordnet (Kosinus-Ähnlichkeit ≥ 0,30), sonst eröffnet er ein neues. Danach werden sehr ähnliche Themen zusammengeführt (≥ 0,40).
 4. **Bezeichnung:** die gewichtigsten Substantive des Themas. Namen wie „Harry Potter“ bleiben zusammen.
 5. **Kategorie:** die Mehrheitsrubrik aus den URL-Pfaden (`/politik/`, `/wirtschaft/` …). Sport, Unterhaltung und Ratgeber werden markiert.
 6. **Agenturmeldungen:** Erkannt werden sie an Agenturkennungen im Feed (`dc:source`), an Agenturpfaden (`/newsticker/dpa_nt/`) und an gleichlautenden Überschriften verschiedener Medien. Als agenturabhängig gilt ein Medium nur, wenn alle seine Artikel zum Thema betroffen sind.
 
 Die Parameter stehen oben in `prism_ingest/cluster.py`.
+
+## Bündelung messen
+
+Ob die Bündelung gut ist, wird an Artikelpaaren gemessen, die Menschen bewerten. Die Datei `data/eval/paare.csv` enthält Überschriften und Mediennamen und ist deshalb nicht versioniert.
+
+1. **Stichprobe ziehen:** `npm run ingest -- paare` zieht Paare aus verschiedenen Medien, 25 je Schicht. Die Schichten ergeben sich aus der Ähnlichkeit und daraus, ob die aktuelle Einstellung die Artikel zusammenlegt. So landen vor allem Grenzfälle in der Stichprobe.
+2. **Bewerten:** in der Spalte `gleiches_thema` je Paar `j`, `n` oder `?` eintragen, z. B. in LibreOffice oder Excel (als CSV, UTF-8 speichern). Ähnlichkeit und Schicht beim Bewerten nicht beachten.
+3. **Auswerten:** `npm run ingest -- bewerten` zeigt Genauigkeit und Vollständigkeit der aktuellen Einstellung. Mit `--raster` werden viele Schwellen verglichen, einzelne Einstellungen als Argument, z. B. `bewerten 0.28/0.40`.
+4. **Nachziehen:** `paare --mehr 100` ergänzt Paare dort, wo eine Schicht groß und ihr Ergebnis unsicher ist. `paare --mehr 40 --pruefen 0.28/0.35` zieht Prüfpaare aus den Paaren ohne gemeinsame Begriffe, die erst diese Einstellung zusammenlegt.
+
+**Was die Zahlen bedeuten:**
+
+- **Genauigkeit:** Von den Paaren, die PRISM zusammenlegt, gehören so viele wirklich zusammen. Fehler hier lassen ein Medium über ein Thema „berichten“, über das es nicht berichtet.
+- **Vollständigkeit:** Von den Paaren, die zusammengehören, legt PRISM so viele zusammen. Fehler hier zerlegen ein Thema und erzeugen scheinbare blinde Flecken.
+- **Intervall:** 90 % der Wiederholungsstichproben liegen darin. Liegt das Δ-Intervall einer Variante ganz über 0, ist sie wohl wirklich besser als die aktuelle Einstellung.
+
+**Was als dasselbe Thema gilt:** dasselbe Ereignis oder dieselbe Nachrichtenlage, samt Reaktionen, Folgen und Hintergründen. Beispiel: der US-Angriff auf Kuba, die Sitzung des UN-Sicherheitsrats dazu und die Reaktion der Bundesregierung. Dauerthemen wie der Ukraine-Krieg zerfallen in einzelne Geschichten, etwa einen Gefangenenaustausch oder einen bestimmten Angriff. Nicht dasselbe Thema sind dasselbe Sachgebiet (zwei verschiedene Unfälle), dieselbe Person in anderem Zusammenhang und gleichartige Serviceartikel ohne gemeinsamen Anlass.
+
+**Stand 30.12.2026:** 391 Paare, bewertet während der Entwicklung, noch nicht von der Redaktion. Mit 0,30/0,40 liegt die Genauigkeit bei 77 % und die Vollständigkeit bei 60 %. Vorher, mit 0,32/0,45, waren es 81 % und 48 %. Die meisten verbleibenden Fehler sind Zersplitterungen großer Themen mit vielen Blickwinkeln und lose Sammelthemen aus Regional- und Servicemeldungen.
 
 ## Fachquellen (Ebene 2)
 
@@ -121,6 +141,7 @@ Für die 40 Themen mit der höchsten Medienabdeckung (mindestens 3 Kernquellen, 
 ## Bekannte Grenzen
 
 - **Bezeichnungen:** Sie sind unbearbeitet. Gelegentlich rutscht ein großgeschriebenes Adjektiv vom Satzanfang hinein.
-- **Lose Bündel:** Lose verwandte Artikel können ein gemeinsames Thema bilden, etwa mehrere Meldungen aus Sachsen-Anhalt.
+- **Lose Bündel:** Lose verwandte Artikel können ein gemeinsames Thema bilden, etwa mehrere Meldungen aus Sachsen-Anhalt oder Personen mit gleichem Vornamen.
+- **Große Themen zerfallen:** Teilaspekte mit eigenem Vokabular landen manchmal in einem eigenen Thema. Etwa vier von zehn zusammengehörigen Paaren werden nicht zusammengelegt.
 - **Ungleiche Erfassung:** Medien mit News-Sitemap werden vollständiger erfasst als Medien mit nur einem Feed.
 - **Feed-Bedingungen:** Manche Medien erlauben ihre Feeds nur für private, nicht-kommerzielle Nutzung. Vor dem Livebetrieb braucht es dort eine Erlaubnis. Das wird im Feld `note` der Quelle vermerkt.

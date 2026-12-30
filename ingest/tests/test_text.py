@@ -109,9 +109,6 @@ class ClusterTest(unittest.TestCase):
         self.assertIn("Galeria", " ".join(galeria.label_terms()))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class RobotsTest(unittest.TestCase):
     def test_rfc9309_rules(self):
@@ -209,3 +206,66 @@ class KnowledgeTest(unittest.TestCase):
         works, query = k.openalex(["Kuba"])
         self.assertEqual(query, "Cuba")
         self.assertEqual([w["title"] for w in works], ["Cuba and the embargo"])
+
+
+class EvaluateTest(unittest.TestCase):
+    def test_weighted_estimate(self):
+        from prism_ingest.evaluate import _estimate
+
+        # Schicht „gleich-1“: 100 Paare, Stichprobe 2 (1 richtig); „getrennt-1“: 1000 Paare, 4 bewertet (1 übersehen)
+        strata = {"gleich-1": [(True, True), (False, True)],
+                  "getrennt-1": [(False, False), (False, False), (False, False), (True, False)]}
+        p, r, f1 = _estimate(strata, {"gleich-1": 100, "getrennt-1": 1000}, extra=0, rate=0.0)
+        self.assertAlmostEqual(p, 0.5)
+        self.assertAlmostEqual(r, 50 / (50 + 250))
+        # Zusätzliche Paare ohne Schicht zählen mit ihrem Anteil nur für die Genauigkeit
+        p2, r2, _ = _estimate(strata, {"gleich-1": 100, "getrennt-1": 1000}, extra=100, rate=0.5)
+        self.assertAlmostEqual(p2, (50 + 50) / 200)
+        self.assertAlmostEqual(r2, r)
+
+    def test_allocation_prefers_large_uncertain_strata(self):
+        from prism_ingest.evaluate import _allocate
+
+        strata = {"gross": [("a", str(i)) for i in range(5000)], "klein": [("b", str(i)) for i in range(50)],
+                  "sicher": [("c", str(i)) for i in range(5000)]}
+        rows = ([{"schicht": "gross", "label": i % 2 == 0} for i in range(20)]
+                + [{"schicht": "klein", "label": i % 2 == 0} for i in range(20)]
+                + [{"schicht": "sicher", "label": True} for _ in range(20)])
+        add = _allocate(strata, rows, 50)
+        self.assertLessEqual(sum(add.values()), 50)
+        self.assertGreater(add["gross"], add["sicher"])
+        self.assertEqual(add["klein"], 0)
+
+    def test_pairs_only_across_outlets(self):
+        from prism_ingest.cluster import bundle, vectorize
+        from prism_ingest.evaluate import _same_topic_pairs, _strata, similar_pairs
+
+        t0 = datetime(2026, 12, 30, 8, tzinfo=timezone.utc)
+        items = [Item(url=f"https://{s}.de/{i}", source_id=s, title=t, published=t0, keywords=[], agency=None,
+                      via="feed", first_seen=t0, last_seen=t0)
+                 for i, (s, t) in enumerate([("a", "Galeria Insolvenz beginnt"), ("a", "Galeria Insolvenz Filialen"),
+                                             ("b", "Galeria Insolvenz startet"), ("c", "Skispringer enttäuschen"),
+                                             ("d", "Skispringer Fehlstart"), ("d", "Wetter Sturm")])]
+        docs = vectorize(items, {})
+        similar = similar_pairs(docs)
+        self.assertTrue(similar)
+        self.assertTrue(all(a.split("/")[2] != b.split("/")[2] for a, b in similar))
+        strata = _strata(similar, _same_topic_pairs(bundle(docs)))
+        self.assertTrue(all(h.startswith(("gleich-", "getrennt-")) for h in strata))
+
+    def test_read_labels(self):
+        import tempfile
+        from pathlib import Path
+
+        from prism_ingest.evaluate import FIELDS, read_pairs
+
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "paare.csv"
+            path.write_text(",".join(FIELDS) + "\n" + "\n".join(f"{i},{v}" + "," * (len(FIELDS) - 2)
+                                                             for i, v in enumerate(["j", "Nein", "?", ""])),
+                            encoding="utf-8")
+            self.assertEqual([r["label"] for r in read_pairs(path)], [True, False, None, None])
+
+
+if __name__ == "__main__":
+    unittest.main()

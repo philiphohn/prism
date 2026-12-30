@@ -1,4 +1,4 @@
-"""Kommandozeile: python -m prism_ingest {poll,run,export,show,status}"""
+"""Kommandozeile: python -m prism_ingest {poll,run,export,show,status,paare,bewerten}"""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import signal
 import sys
 import time
 
-from . import config, export, fetch
+from . import config, evaluate, export, fetch
 from .store import Store, now
 
 log = logging.getLogger("prism_ingest")
@@ -91,6 +91,35 @@ def cmd_status(store, settings, args) -> None:
               f"nächster: {st['next_fetch'] or '–':<21} {st['last_items'] or 0:>4} Einträge  {st['url']}{err}")
 
 
+def cmd_paare(store, settings, args) -> None:
+    path = evaluate.eval_path(settings)
+    if path.exists() and not (args.neu or args.mehr):
+        raise SystemExit(f"{path} gibt es schon. --mehr N ergänzt sie, --neu ersetzt sie samt allen Bewertungen.")
+    if args.pruefen and not args.mehr:
+        raise SystemExit("--pruefen braucht --mehr N (Zahl der Prüfpaare)")
+    path = evaluate.draw_pairs(store, settings, args.mehr, args.pruefen)
+    print(f"Stichprobe → {path}\nSpalte „gleiches_thema“ füllen: j, n oder ? (unklar). Danach: bewerten")
+
+
+def cmd_bewerten(store, settings, args) -> None:
+    rows = evaluate.read_pairs(evaluate.eval_path(settings))
+    current = evaluate.current_name()
+    specs = [current, *args.variante]
+    if args.raster:
+        specs += evaluate.grid([j / 100 for j in range(24, 39, 2)], [m / 100 for m in range(30, 51, 5)])
+    results = evaluate.score(store, settings, rows, evaluate.variants(list(dict.fromkeys(specs))))
+    print(f"{results[0].labeled} bewertete Paare. Intervalle: 90 % der Wiederholungsstichproben.\n")
+    print(f"{'Einstellung':<22} {'Genauigkeit':>11} {'Vollständigk.':>13} {'F1':>5} {'F1-Intervall':>13} "
+          f"{'Δ zu aktuell':>14} {'Themen':>6} {'geschätzt':>9}")
+    for r in sorted(results, key=lambda r: -r.f1)[: args.top]:
+        mark = "  ← aktuell" if r.name == current else ""
+        lo, hi = r.delta_range
+        print(f"{r.name:<22} {r.precision:>11.0%} {r.recall:>13.0%} {r.f1:>5.2f} "
+              f"{r.f1_range[0]:>6.2f}–{r.f1_range[1]:.2f} {lo:>+7.2f}–{hi:+.2f} {r.topics:>6} {r.assumed:>9}{mark}")
+    print("\nEinstellung: Schwelle fürs Zuordnen / fürs Zusammenführen. Liegt das Δ-Intervall ganz über 0, "
+          "ist die Variante wohl wirklich besser.")
+
+
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="prism_ingest", description="PRISM Ebene 1: Nachrichtenquellen abrufen und Themen erkennen")
     p.add_argument("--no-test", action="store_true", help="nur Kernquellen, ohne sources-test.toml")
@@ -110,6 +139,15 @@ def main(argv: list[str] | None = None) -> None:
     sp.add_argument("--limit", type=int, default=25)
     sp.add_argument("--articles", type=int, default=8, help="Artikel je Thema")
     sub.add_parser("status", help="Abrufzustand je Feed")
+    sp = sub.add_parser("paare", help="Stichprobe von Artikelpaaren zum Bewerten ziehen (nur lokal)")
+    sp.add_argument("--mehr", type=int, help="so viele Paare ergänzen, dort wo das Ergebnis unsicher ist")
+    sp.add_argument("--pruefen", metavar="EINSTELLUNG",
+                    help="mit --mehr: Prüfpaare aus den Paaren, die erst diese Einstellung zusammenlegt")
+    sp.add_argument("--neu", action="store_true", help="vorhandene Stichprobe ersetzen")
+    sp = sub.add_parser("bewerten", help="Bündelung an den bewerteten Paaren messen")
+    sp.add_argument("variante", nargs="*", help="weitere Einstellungen (Zuordnen/Zusammenführen), z. B. 0.28/0.40")
+    sp.add_argument("--raster", action="store_true", help="Schwellenwerte im Raster vergleichen")
+    sp.add_argument("--top", type=int, default=15)
     args = p.parse_args(argv)
 
     level = logging.CRITICAL if args.public_log else logging.WARNING if args.quiet else logging.INFO
@@ -118,7 +156,9 @@ def main(argv: list[str] | None = None) -> None:
     settings = config.load(include_test=not args.no_test)
     store = Store(settings.db_path, settings.database_url)
     try:
-        {"poll": cmd_poll, "run": cmd_run, "export": cmd_export, "show": cmd_show, "status": cmd_status}[args.cmd](store, settings, args)
+        commands = {"poll": cmd_poll, "run": cmd_run, "export": cmd_export, "show": cmd_show, "status": cmd_status,
+                    "paare": cmd_paare, "bewerten": cmd_bewerten}
+        commands[args.cmd](store, settings, args)
     finally:
         store.close()
 

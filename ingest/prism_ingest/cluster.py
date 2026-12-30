@@ -4,6 +4,8 @@ Jeder Artikel wird als gewichteter Begriffsvektor dargestellt (TF-IDF über
 Überschrift, Dachzeile, Schlagworte und URL-Slug). Artikel werden in zeitlicher
 Reihenfolge dem ähnlichsten Thema zugeordnet oder eröffnen ein neues. Danach
 werden sehr ähnliche Themen zusammengeführt.
+
+Die Schwellen sind an bewerteten Artikelpaaren gemessen (`python -m prism_ingest bewerten`).
 """
 
 from __future__ import annotations
@@ -19,8 +21,10 @@ from .text import OFF_TOPIC, SECTION_HINTS, clean_keyword, fold, section_hint, s
 WEIGHT = {"kicker": 1.5, "title": 1.0, "keyword": 1.2, "slug": 0.5}
 MAX_TERM_WEIGHT = 3.0
 MAX_DF_RATIO = 0.1  # Begriffe in mehr als 10 % der Artikel sind zu allgemein
-JOIN_THRESHOLD = 0.32
-MERGE_THRESHOLD = 0.45
+# Stand 30.12.2026, 391 bewertete Paare: Genauigkeit 77 %, Vollständigkeit 60 %
+# (vorher 0,32/0,45: 81 % und 48 %)
+JOIN_THRESHOLD = 0.30
+MERGE_THRESHOLD = 0.40
 DUPLICATE_JACCARD = 0.6
 CATEGORIES = {"politik", "gesellschaft", "wirtschaft", "wissenschaft", "technologie"}
 
@@ -193,7 +197,8 @@ def _doc(item: Item, group: str) -> Doc:
     return Doc(item, group, weights, surfaces, section_hint(sections, item.keywords), title_terms)
 
 
-def cluster(items: list[Item], groups: dict[str, str]) -> list[Topic]:
+def vectorize(items: list[Item], groups: dict[str, str]) -> list[Doc]:
+    """Begriffsvektoren (TF-IDF, normiert) für alle Artikel im Zeitfenster."""
     docs = [_doc(it, groups.get(it.source_id, "test")) for it in items]
     n = len(docs)
     if n == 0:
@@ -209,7 +214,15 @@ def cluster(items: list[Item], groups: dict[str, str]) -> list[Topic]:
         vec = {t: w * idf[t] for t, w in d.weights.items() if t in idf}
         norm = math.sqrt(sum(w * w for w in vec.values())) or 1.0
         d.vec = {t: w / norm for t, w in vec.items()}
+    return docs
 
+
+def cluster(items: list[Item], groups: dict[str, str]) -> list[Topic]:
+    return bundle(vectorize(items, groups))
+
+
+def bundle(docs: list[Doc], join: float = JOIN_THRESHOLD, merge: float = MERGE_THRESHOLD) -> list[Topic]:
+    """Bündelt die Artikel zu Themen. Die Schwellen sind Parameter, damit `bewerten` sie vergleichen kann."""
     # 1. Artikel nacheinander dem ähnlichsten Thema zuordnen
     topics: list[Topic] = []
     index: dict[str, set[int]] = defaultdict(set)
@@ -222,7 +235,7 @@ def cluster(items: list[Item], groups: dict[str, str]) -> list[Topic]:
             sim = topics[i].similarity(d.vec)
             if sim > best_sim:
                 best, best_sim = i, sim
-        if best is None or best_sim < JOIN_THRESHOLD:
+        if best is None or best_sim < join:
             topics.append(Topic())
             best = len(topics) - 1
         topics[best].add(d)
@@ -247,7 +260,7 @@ def cluster(items: list[Item], groups: dict[str, str]) -> list[Topic]:
     for i in multi:
         for j in {j for t in units[i] for j in top_index.get(t, ()) if j > i}:
             a, b = units[i], units[j]
-            if sum(w * b.get(t, 0.0) for t, w in a.items()) >= MERGE_THRESHOLD:
+            if sum(w * b.get(t, 0.0) for t, w in a.items()) >= merge:
                 parent[root(j)] = root(i)
 
     merged: dict[int, Topic] = {}
@@ -257,3 +270,4 @@ def cluster(items: list[Item], groups: dict[str, str]) -> list[Topic]:
         for d in tp.docs:
             target.add(d)
     return list(merged.values())
+
