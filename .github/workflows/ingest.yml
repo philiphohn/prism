@@ -18,7 +18,9 @@ name: Feed-Abruf
 
 on:
   schedule:
-    - cron: "*/15 * * * *"
+    # Nicht zur vollen Viertelstunde: Dann ist GitHub am stärksten ausgelastet und lässt
+    # geplante Läufe laut Dokumentation verspätet oder gar nicht starten.
+    - cron: "7,22,37,52 * * * *"
   workflow_dispatch:
 
 concurrency:
