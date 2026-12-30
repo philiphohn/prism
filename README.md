@@ -3,6 +3,8 @@
 Klickbarer Frontend-Prototyp für **PRISM**, eine Open-Source-Plattform für verständliche, transparente und überprüfbare Wissensvermittlung zu aktuellen Themen.
 
 > **Hinweis:** Alle Inhalte sind ausdrücklich **Demo-Daten**. Themen, Ereignisse und Zahlen sind realistisch wirkende Beispiele. Wissenschaftliche Quellen sind als Platzhalter gekennzeichnet, Textstellen sind keine Originalzitate. Die zehn Nachrichtenquellen sind neutrale Platzhalter („Medium 1–10“).
+>
+> **Ausnahme:** Das Live-Themenradar (`/redaktion/live`) zeigt echte Daten aus dem Feed-Abruf in `ingest/`.
 
 ## Schnellstart
 
@@ -23,6 +25,7 @@ npm run build && npm start
 | Governance | `/governance` | Quellenauswahl, Gewichtung, Themenerkennung, blinde Flecken, Evidenzbewertung, KI-Rolle, Korrekturen, Interessen; interaktiver Gewichtungs-Simulator |
 | Über PRISM | `/ueber` | Vision, Zielgruppe, Architektur, Fahrplan |
 | Redaktion (Demo) | `/redaktion` | Themenradar, KI-Entwürfe, Prüfung jeder Aussage gegen die Textstelle, Bearbeiten, Vier-Augen-Freigabe, Veröffentlichung, Protokoll (lokal gespeichert) |
+| Live-Themenradar | `/redaktion/live` | **Echte Daten:** automatisch gebündelte Themen aus den Feeds der Kernquellen, Medienabdeckung entlang des Spektrums, Agenturhinweise, Abrufstatus |
 
 ### Interaktionen
 
@@ -38,7 +41,8 @@ npm run build && npm start
 - Next.js 15 (App Router, statisch generiert), TypeScript, Tailwind CSS v4, lucide-react
 - Strukturierte Mock-Daten in `src/data/`, Datenmodell in `src/lib/types.ts`
 - Datenzugriff gekapselt in `src/lib/api.ts`. Mit gesetzter `PRISM_API_URL` werden stattdessen die REST-Endpunkte des späteren FastAPI-Backends abgefragt (`/api/v1/topics`, `/api/v1/topics/{slug}`, `/api/v1/outlets`).
-- **Nachrichtenquellen konfigurieren:** `src/config/news-sources.ts`
+- **Nachrichtenquellen konfigurieren:** `src/config/news-sources.ts` (Platzhalter der Demo) und `ingest/sources.toml` (echter Abruf; vorerst nicht versioniert, Vorlage `ingest/sources.example.toml`)
+- **Feed-Abruf und Themenerkennung (Ebene 1):** Python-Paket in `ingest/`. Es ruft RSS-Feeds und News-Sitemaps höflich ab (robots.txt, ETag, eigener User-Agent) und speichert nur Metadaten in SQLite. Gebündelt wird lokal ohne Sprachmodell. Einrichtung: `npm run ingest:setup`, Quellen aus der Vorlage in `ingest/sources.toml` eintragen, dann `npm run ingest -- poll`. Details stehen in [`ingest/README.md`](ingest/README.md).
 - Barrierearmut: semantisches HTML, Skip-Link, Fokusführung in Dialogen, Tastaturbedienung, `prefers-reduced-motion`, Evidenz nicht nur über Farbe unterscheidbar
 
 ### Geplante Zielarchitektur
@@ -53,7 +57,8 @@ src/
   components/     UI-Komponenten (Karten, Overlay, Abdeckung, Themenansicht, Redaktion, Governance)
   config/         Konfigurierbare Nachrichtenquellen
   data/           Demo-Daten (Themen, Redaktions-Entwürfe)
-  lib/            Typen, Taxonomie (Kategorien, Evidenz), API-Schicht, Formatierung
+  lib/            Typen, Taxonomie (Kategorien, Evidenz), API-Schicht, Formatierung, Live-Radar
+ingest/           Feed-Abruf und Themenerkennung (Python), Vorlage für Quellen in sources.example.toml
 ```
 
 ## Lizenz

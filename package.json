@@ -8,7 +8,9 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "ingest:setup": "python3 -m venv ingest/.venv && ingest/.venv/bin/pip install -r ingest/requirements.txt",
+    "ingest": "cd ingest && .venv/bin/python -m prism_ingest"
   },
   "dependencies": {
     "lucide-react": "^1.84.0",

@@ -1,0 +1,41 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { Radio } from "lucide-react";
+import { LiveRadar } from "@/components/editorial/LiveRadar";
+import { loadRadar } from "@/lib/radar";
+
+export const metadata: Metadata = {
+  title: "Live-Themenradar",
+  robots: { index: false },
+};
+
+// Bei jedem Aufruf neu lesen, damit neue Abrufe ohne Neustart sichtbar werden
+export const dynamic = "force-dynamic";
+
+/** Mehr Themen braucht die Ansicht nicht; der Rest sind meist Einzelfunde zweier Medien. */
+const MAX_TOPICS = 150;
+
+export default async function LiveRadarPage() {
+  const data = await loadRadar();
+
+  if (!data) {
+    return (
+      <div className="mx-auto max-w-3xl px-4 py-16 sm:px-6">
+        <p className="eyebrow flex items-center gap-2"><Radio className="h-3.5 w-3.5" aria-hidden="true" /> Interner Bereich · Live-Daten</p>
+        <h1 className="mt-2 font-serif text-4xl font-semibold">Live-Themenradar</h1>
+        <p className="mt-4 text-ink-soft">Es liegen noch keine abgerufenen Daten vor. Einmalig einrichten und abrufen:</p>
+        <pre className="mt-4 overflow-x-auto rounded-xl bg-ink p-4 text-sm text-white">
+{`npm run ingest:setup
+npm run ingest -- poll     # einmal abrufen
+npm run ingest -- run      # oder im Dauerbetrieb`}
+        </pre>
+        <p className="mt-4 text-sm text-muted">
+          Details stehen in <code>ingest/README.md</code>. <Link href="/redaktion" className="underline">Zur Redaktion (Demo)</Link>
+        </p>
+      </div>
+    );
+  }
+
+  const topics = data.topics.filter((t) => t.coverage.outletIds.length >= 2).slice(0, MAX_TOPICS);
+  return <LiveRadar data={{ ...data, topics }} />;
+}

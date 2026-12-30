@@ -1,0 +1,46 @@
+# Vorlage für die Nachrichtenquellen der Themenerkennung (Ebene 1)
+#
+#   cp ingest/sources.example.toml ingest/sources.toml
+#
+# sources.toml und sources-test.toml sind nicht versioniert, solange die Auswahl nicht beschlossen ist.
+#
+# Gruppe "kern": zählt zur Medienabdeckung. Reihenfolge = Position im politischen Spektrum von links nach rechts.
+# Gruppe "test": nur zum Erproben der Themenerkennung (am besten in sources-test.toml), zählt nicht zur Abdeckung.
+#
+# Vor dem Eintragen prüfen: robots.txt erlaubt den Feed-Pfad, die Feed-Bedingungen erlauben die Nutzung,
+# maschinenlesbare Vorbehalte (TDMRep, RSL, Content-Signal) sind notiert.
+# Abgerufen werden nur offizielle RSS-Feeds und Google-News-Sitemaps, nie Artikelseiten.
+
+[settings]
+user_agent = "PRISM-Bot/0.1 (+https://github.com/philiphohn/prism)"
+feed_interval_minutes = 10
+sitemap_interval_minutes = 30
+# Zeitfenster für die Themenbündelung
+window_hours = 48
+# Danach werden Einträge gelöscht (§ 44b Abs. 2 UrhG: Kopien löschen, wenn nicht mehr erforderlich)
+retention_days = 14
+
+[[source]]
+id = "beispiel-a"                    # kurz, nur a-z0-9-
+name = "Beispielzeitung A"
+group = "kern"
+kind = "überregional"                # öffentlich-rechtlich | regional | überregional | boulevard | digital | …
+spectrum = "links"                   # links-radikal | links | linksliberal | mitte | konservativ | rechts | …
+owner = "Beispielverlag"
+feeds = ["https://www.example.org/rss.xml"]
+sitemaps = ["https://www.example.org/sitemap-news.xml"]   # optional, nur Google-News-Sitemaps
+exclude_paths = ["/regionales/"]     # optional, z. B. Agenturticker
+# optional: derselbe Artikel unter mehreren URLs, z. B. /Slug/!123/ und /Anderer-Slug/!123/
+canonical = ["/!(\\d+)/?$", "/!{}/"]
+note = "Kurzbegründung oder Vorbehalt, erscheint im Abrufstatus"
+
+[[source]]
+id = "beispiel-b"
+name = "Beispielmagazin B"
+group = "kern"
+kind = "digital"
+spectrum = "rechts"
+owner = "Beispiel GmbH"
+feeds = ["https://www.example.net/feed"]
+# Inhalte dürfen nicht an Sprachmodelle gehen (z. B. RSL-Lizenzdatei mit ai-input)
+llm_allowed = false

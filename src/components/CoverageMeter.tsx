@@ -26,24 +26,29 @@ export function CoverageSegments({
   coverage,
   category,
   size = "md",
+  outlets = NEWS_OUTLETS,
 }: {
   coverage: Coverage;
-  category: CategoryId;
+  /** null = ohne Kategorie (neutrale Farbe) */
+  category: CategoryId | null;
   size?: "sm" | "md" | "lg";
+  /** Segmente in dieser Reihenfolge, z. B. die realen Quellen im Live-Radar */
+  outlets?: { id: string; name: string }[];
 }) {
-  const tone = categoryById(category).tone;
+  const dot = category ? categoryById(category).tone.dot : "bg-muted/60";
   const agencyIds = new Set(coverage.agencyClusters.flatMap((c) => c.outletIds));
   return (
     <div className={cn("flex", size === "lg" ? "gap-1.5" : "gap-1")} aria-hidden="true">
-      {NEWS_OUTLETS.map((o) => {
+      {outlets.map((o) => {
         const on = coverage.outletIds.includes(o.id);
         return (
           <span
             key={o.id}
+            title={o.name}
             className={cn(
               "flex-1 rounded-full",
               size === "sm" ? "h-1.5" : size === "md" ? "h-2" : "h-3",
-              on ? tone.dot : "bg-line",
+              on ? dot : "bg-line",
             )}
             style={on && agencyIds.has(o.id) ? HATCH : undefined}
           />

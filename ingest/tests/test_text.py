@@ -1,0 +1,113 @@
+import unittest
+from datetime import datetime, timedelta, timezone
+
+from prism_ingest.cluster import cluster
+from prism_ingest.config import Source
+from prism_ingest.parse import parse_feed, parse_sitemap
+from prism_ingest.store import Item
+from prism_ingest.text import clean_keyword, normalize_url, section_hint, split_kicker, stem, tokens, url_parts
+
+SOURCE = Source(id="test", name="Test", group="kern", kind="", spectrum="", owner="", feeds=(),
+                exclude_paths=("/regionales/",))
+
+
+class TextTest(unittest.TestCase):
+    def test_stem_keeps_wetter_and_wetten_apart(self):
+        self.assertNotEqual(stem("wetter"), stem("wetten"))
+        self.assertEqual(stem("angriffen"), stem("angriffe"))
+
+    def test_tokens_fold_umlauts_like_url_slugs(self):
+        title = [s for s, _ in tokens("Unfälle in Leipzig")]
+        slug = [s for s, _ in tokens(url_parts("https://example.org/panorama/unfaelle-in-leipzig.html")[0])]
+        self.assertEqual(title, slug)
+
+    def test_tokens_add_hyphen_compounds(self):
+        surfaces = [raw for _, raw in tokens("Sparkurs für Sachsen-Anhalt")]
+        self.assertIn("Sachsen-Anhalt", surfaces)
+
+    def test_split_kicker(self):
+        self.assertEqual(split_kicker("Krieg in der Ukraine: Feuerpause"), ("Krieg in der Ukraine", "Feuerpause"))
+        self.assertEqual(split_kicker("Ohne Dachzeile"), ("", "Ohne Dachzeile"))
+
+    def test_normalize_url(self):
+        self.assertEqual(
+            normalize_url("https://www.example.org/panorama/x-a-1.html?utm_source=rss#ref=rss"),
+            "https://www.example.org/panorama/x-a-1.html",
+        )
+        canonical = ("/!(\\d+)/?$", "/!{}/")
+        self.assertEqual(
+            normalize_url("https://example.org/Nach-den-US-Angriffen-auf-Kuba/!6241905/", canonical),
+            normalize_url("https://example.org/Militaerschlag-war-laut-Trump/!6241905/", canonical),
+        )
+
+    def test_url_parts_and_section(self):
+        slug, sections = url_parts(
+            "https://example.org/ausland/tuerkei-ankara-bringt-luftabwehr-a-c9e820f5-d172-4153-8ac7-dedf8cf1c066"
+        )
+        self.assertEqual(slug, "tuerkei ankara bringt luftabwehr")
+        self.assertEqual(section_hint(sections, []), "politik")
+        _, sections = url_parts("https://example.org/leben-wissen/auto/oldtimer-diese-autos-sind-reif-6b23ec43")
+        self.assertEqual(section_hint(sections, []), "ratgeber")
+
+    def test_clean_keyword(self):
+        self.assertEqual(clean_keyword("Personalausweise (ks)"), "Personalausweise")
+        self.assertEqual(clean_keyword("Donald (geb.1946)"), "Donald")
+        self.assertEqual(clean_keyword("SEO-nicht-benutzen"), "")
+
+
+FEED = """<?xml version="1.0"?><rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/"><channel><title>T</title>
+<item><title>Kuba: Angriff</title><link>https://example.org/ausland/kuba-angriff.html#ref=rss</link>
+<pubDate>Wed, 30 Dec 2026 10:00:00 +0100</pubDate><description>Teaser wird verworfen</description>
+<author>Erika Mustermann</author><dc:source>dpa/krö</dc:source><category>Kuba</category></item>
+<item><title>Regional</title><link>https://example.org/regionales/x.html</link></item>
+</channel></rss>""".encode()
+
+SITEMAP = """<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+ xmlns:news="http://www.google.com/schemas/sitemap-news/0.9"><url><loc>https://example.org/a.html</loc>
+<news:news><news:publication_date>2026-12-30T09:00:00Z</news:publication_date><news:title>Titel</news:title>
+<news:keywords>Kuba, Team First</news:keywords></news:news></url></urlset>""".encode()
+
+
+class ParseTest(unittest.TestCase):
+    def test_feed_keeps_only_metadata(self):
+        items = parse_feed(FEED, SOURCE)
+        self.assertEqual(len(items), 1)  # /regionales/ ausgeschlossen
+        it = items[0]
+        self.assertEqual(it.url, "https://example.org/ausland/kuba-angriff.html")
+        self.assertEqual(it.agency, "dpa")
+        self.assertEqual(it.keywords, ["Kuba"])
+        self.assertNotIn("Mustermann", repr(it))
+        self.assertNotIn("Teaser", repr(it))
+
+    def test_sitemap(self):
+        (it,) = parse_sitemap(SITEMAP, SOURCE)
+        self.assertEqual(it.keywords, ["Kuba"])
+        self.assertEqual(it.published, datetime(2026, 12, 30, 9, tzinfo=timezone.utc))
+
+
+class ClusterTest(unittest.TestCase):
+    def test_same_story_from_two_outlets_forms_one_topic(self):
+        t0 = datetime(2026, 12, 30, 8, tzinfo=timezone.utc)
+
+        def item(src, title, url, minutes):
+            ts = t0 + timedelta(minutes=minutes)
+            return Item(url=url, source_id=src, title=title, published=ts, keywords=[], agency=None,
+                        via="feed", first_seen=ts, last_seen=ts)
+
+        items = [
+            item("a", "Galeria: Insolvenzverfahren beginnt im Januar", "https://a.de/wirtschaft/galeria-insolvenz", 0),
+            item("b", "Galeria-Insolvenz startet zum 1. Januar", "https://b.de/wirtschaft/galeria-insolvenz-start", 5),
+            item("c", "Vierschanzentournee: Skispringer enttäuschen", "https://c.de/sport/vierschanzentournee", 7),
+            item("a", "Vierschanzentournee: Fehlstart der Skispringer", "https://a.de/sport/skispringen", 9),
+        ] + [item("c", f"Füllmeldung {w}", f"https://c.de/x/{w}-meldung", 10 + i)
+             for i, w in enumerate(["Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta"])]
+        topics = [t for t in cluster(items, {"a": "kern", "b": "kern", "c": "kern"}) if len(t.outlets) >= 2]
+        outlets = sorted(sorted(t.outlets) for t in topics)
+        self.assertEqual(outlets, [["a", "b"], ["a", "c"]])
+        galeria = next(t for t in topics if t.outlets == {"a", "b"})
+        self.assertEqual(galeria.category(), ("wirtschaft", None))
+        self.assertIn("Galeria", " ".join(galeria.label_terms()))
+
+
+if __name__ == "__main__":
+    unittest.main()

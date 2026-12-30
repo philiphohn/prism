@@ -7,3 +7,11 @@ next-env.d.ts
 
 # Recherche-Notizen (vorerst nicht versioniert)
 /docs/
+
+# Abruf der Nachrichtenquellen: virtuelle Umgebung und abgerufene Daten
+/ingest/.venv/
+/ingest/data/
+# Quellenauswahl noch nicht beschlossen: vorerst nicht versioniert (Vorlage: sources.example.toml)
+/ingest/sources.toml
+/ingest/sources-test.toml
+__pycache__/
