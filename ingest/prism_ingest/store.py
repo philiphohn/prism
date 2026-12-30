@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-TABLES = ("prism_items", "prism_fetch_state", "prism_robots", "prism_radar")
+TABLES = ("prism_items", "prism_fetch_state", "prism_robots", "prism_radar", "prism_lookup")
 
 # Zeitstempel als ISO-8601-Text (UTC), damit SQLite und PostgreSQL gleich vergleichen
 SCHEMA = """
@@ -59,6 +59,13 @@ CREATE TABLE IF NOT EXISTS prism_radar (
   id           INTEGER PRIMARY KEY,
   generated_at TEXT NOT NULL,
   data         TEXT NOT NULL
+);
+
+-- Zwischenspeicher für Anfragen an Wikidata, OpenAlex und Bundestag-DIP (Ebene 2)
+CREATE TABLE IF NOT EXISTS prism_lookup (
+  key        TEXT PRIMARY KEY,
+  fetched_at TEXT NOT NULL,
+  data       TEXT NOT NULL
 )
 """
 
@@ -215,6 +222,7 @@ class Store:
             # Einträge entfernter Quellen sofort löschen
             n += self._x(f"DELETE FROM prism_items WHERE source_id NOT IN ({marks})", known).rowcount
             self._x(f"DELETE FROM prism_fetch_state WHERE source_id NOT IN ({marks})", known)
+            self._x("DELETE FROM prism_lookup WHERE fetched_at < ?", (iso(now() - timedelta(days=30)),))
         return n
 
     def counts_by_source(self, since: datetime) -> dict[str, int]:
@@ -253,6 +261,20 @@ class Store:
                 "ON CONFLICT (host) DO UPDATE SET fetched_at = excluded.fetched_at, status = excluded.status, "
                 "body = excluded.body",
                 (host, iso(now()), status, body),
+            )
+
+    # ---------- Zwischenspeicher für Ebene 2 ----------
+
+    def lookup(self, key: str) -> tuple[datetime, str] | None:
+        row = self._x("SELECT fetched_at, data FROM prism_lookup WHERE key = ?", (key,)).fetchone()
+        return (parse_iso(row["fetched_at"]), row["data"]) if row else None
+
+    def save_lookup(self, key: str, data: str) -> None:
+        with self.tx():
+            self._x(
+                "INSERT INTO prism_lookup (key, fetched_at, data) VALUES (?, ?, ?) "
+                "ON CONFLICT (key) DO UPDATE SET fetched_at = excluded.fetched_at, data = excluded.data",
+                (key, iso(now()), data),
             )
 
     # ---------- Export ----------

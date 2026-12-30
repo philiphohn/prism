@@ -9,6 +9,7 @@
 # Optional:
 #   PRISM_SOURCES_TEST_TOML  Inhalt von ingest/sources-test.toml
 #   PRISM_BOT_CONTACT        Kontakt für den User-Agent, z. B. "mailto:…"
+#   PRISM_DIP_API_KEY        eigener Schlüssel für die Bundestag-DIP-API (sonst der öffentliche)
 #
 # Das Repo ist öffentlich und damit auch die Logs: Der Abruf läuft mit --public-log und
 # gibt nur Zahlen aus, keine Namen oder URLs der Quellen.
@@ -60,6 +61,7 @@ jobs:
         env:
           PRISM_DATABASE_URL: ${{ secrets.PRISM_DATABASE_URL }}
           PRISM_BOT_CONTACT: ${{ secrets.PRISM_BOT_CONTACT }}
+          PRISM_DIP_API_KEY: ${{ secrets.PRISM_DIP_API_KEY }}
         run: |
           if [ -z "$PRISM_DATABASE_URL" ] || [ ! -f sources.toml ]; then
             echo "Datenbank oder Quellen nicht eingerichtet, Abruf übersprungen."

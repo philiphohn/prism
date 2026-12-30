@@ -156,3 +156,56 @@ class StoreTest(unittest.TestCase):
             store.save_radar("2026-12-30T10:10:00Z", '{"a":1}')
             self.assertEqual(store._x("SELECT data FROM prism_radar").fetchall()[0]["data"], '{"a":1}')
             store.close()
+
+
+class KnowledgeTest(unittest.TestCase):
+    def _knowledge(self, responses):
+        import tempfile
+        from pathlib import Path
+
+        from prism_ingest.config import Settings
+        from prism_ingest.knowledge import Knowledge
+        from prism_ingest.store import Store
+
+        self.tmp = tempfile.TemporaryDirectory()
+        store = Store(Path(self.tmp.name) / "k.sqlite3")
+        settings = Settings(user_agent="PRISM-Bot/0.1", feed_interval_minutes=10, sitemap_interval_minutes=30,
+                            window_hours=48, retention_days=14, data_dir=Path(self.tmp.name))
+        k = Knowledge(store, settings)
+        calls = []
+
+        def fake(url, headers=None):
+            calls.append(url)
+            for marker, data in responses.items():
+                if marker in url:
+                    return data
+            return None
+
+        k._get_json = fake
+        return k, calls
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_dip_ranks_by_matching_terms_and_caches(self):
+        dip = {"documents": [
+            {"id": 1, "titel": "Bewertung der US-Politik gegenüber Kuba", "datum": "2026-08-21", "vorgangstyp": "Schriftliche Frage"},
+            {"id": 2, "titel": "Haushalt 2027", "datum": "2026-12-01", "vorgangstyp": "Gesetzgebung"},
+            {"id": 3, "titel": "Kuba - Völkerrecht verteidigen", "datum": "2026-11-12", "vorgangstyp": "Antrag"},
+        ]}
+        k, calls = self._knowledge({"dip.bundestag.de": dip})
+        result = k.dip(["Kuba", "US-Politik"])
+        self.assertEqual([r["url"].rsplit("/", 1)[1] for r in result], ["1", "3"])  # 2 Treffer vor 1, ohne Treffer raus
+        k.dip(["Kuba", "US-Politik"])
+        self.assertEqual(len(calls), 1)  # zweite Anfrage aus dem Zwischenspeicher
+
+    def test_openalex_uses_exact_wikidata_match_and_filters_titles(self):
+        wikidata = {"search": [{"label": "Cuba", "match": {"language": "de", "text": "Kuba"}}]}
+        openalex = {"results": [
+            {"id": "W1", "display_name": "Cuba and the embargo", "publication_year": 2021, "doi": None, "type": "article"},
+            {"id": "W2", "display_name": "Unrelated paper", "publication_year": 2022, "doi": None, "type": "article"},
+        ]}
+        k, _ = self._knowledge({"wikidata.org": wikidata, "openalex.org": openalex})
+        works, query = k.openalex(["Kuba"])
+        self.assertEqual(query, "Cuba")
+        self.assertEqual([w["title"] for w in works], ["Cuba and the embargo"])

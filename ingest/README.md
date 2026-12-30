@@ -102,6 +102,22 @@ Es wird kein Sprachmodell verwendet. Der Ablauf:
 
 Die Parameter stehen oben in `prism_ingest/cluster.py`.
 
+## Fachquellen (Ebene 2)
+
+Für die 40 Themen mit der höchsten Medienabdeckung (mindestens 3 Kernquellen, ohne Sport, Unterhaltung und Ratgeber) sucht der Export automatisch nach Fachquellen. Gesucht wird mit den Begriffen der Themenbezeichnung, ein Sprachmodell ist nicht beteiligt (`prism_ingest/knowledge.py`).
+
+| Dienst | Suche | Treffer |
+|---|---|---|
+| **Bundestag-DIP** | Vorgänge der letzten drei Jahre, deren Titel einen der ersten zwei Begriffe enthält | mehr passende Begriffe zuerst, dann die neuesten; höchstens 3 |
+| **OpenAlex** | Fachartikel, Übersichtsarbeiten, Buchkapitel und Berichte ab 2015. Begriffe werden über Wikidata ins Englische übertragen, aber nur, wenn Wikidata genau diesen deutschen Begriff kennt | nur Titel mit einem der Suchbegriffe; höchstens 3 |
+
+- **Ungeprüft:** Die Vorschläge sind ausdrücklich ungeprüft. Die Oberfläche zeigt sie so an, zusammen mit den Suchbegriffen. Viele Treffer passen nicht genau, die Redaktion entscheidet.
+- **Zwischenspeicher:** Antworten werden in `prism_lookup` zwischengespeichert: DIP 12 Stunden, OpenAlex 24 Stunden, Wikidata 30 Tage. Je Lauf gibt es höchstens 90 neue Anfragen, im Abstand von 0,4 Sekunden.
+- **DIP-Schlüssel:** Die DIP-API braucht einen Schlüssel. Ohne eigenen wird der öffentliche Schlüssel aus der DIP-Dokumentation verwendet. Für den Dauerbetrieb einen eigenen bei parlamentsdokumentation@bundestag.de beantragen und als `PRISM_DIP_API_KEY` setzen, als GitHub-Secret und lokal.
+- **OpenAlex:** Ist `PRISM_BOT_CONTACT` eine `mailto:`-Adresse, nutzt OpenAlex den schnelleren „polite pool“.
+- **Abschalten:** mit `--no-knowledge`.
+- **Destatis** folgt später, weil die GENESIS-API eine Registrierung braucht.
+
 ## Bekannte Grenzen
 
 - **Bezeichnungen:** Sie sind unbearbeitet. Gelegentlich rutscht ein großgeschriebenes Adjektiv vom Satzanfang hinein.

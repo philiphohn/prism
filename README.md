@@ -25,7 +25,7 @@ npm run build && npm start
 | Governance | `/governance` | Quellenauswahl, Gewichtung, Themenerkennung, blinde Flecken, Evidenzbewertung, KI-Rolle, Korrekturen, Interessen; interaktiver Gewichtungs-Simulator |
 | Über PRISM | `/ueber` | Vision, Zielgruppe, Architektur, Fahrplan |
 | Redaktion (Demo) | `/redaktion` | Themenradar, KI-Entwürfe, Prüfung jeder Aussage gegen die Textstelle, Bearbeiten, Vier-Augen-Freigabe, Veröffentlichung, Protokoll (lokal gespeichert) |
-| Live-Themenradar | `/redaktion/live` | **Echte Daten:** automatisch gebündelte Themen aus den Feeds der Kernquellen, Medienabdeckung entlang des Spektrums, Agenturhinweise, Abrufstatus |
+| Live-Themenradar | `/redaktion/live` | **Echte Daten:** automatisch gebündelte Themen aus den Feeds der Kernquellen, Medienabdeckung entlang des Spektrums, Agenturhinweise, ungeprüfte Vorschläge für Fachquellen (Bundestag-DIP, OpenAlex), Abrufstatus |
 
 ### Interaktionen
 

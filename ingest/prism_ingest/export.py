@@ -14,6 +14,7 @@ from datetime import timedelta
 from .cluster import Topic, cluster
 from .config import Settings
 from .fetch import targets
+from .knowledge import enrich
 from .store import Store, iso, now
 
 
@@ -30,9 +31,11 @@ def _topic(tp: Topic, core_order: list[str]) -> dict:
     counts = Counter(d.item.source_id for d in docs)
     core_ids = [sid for sid in core_order if sid in counts]
     first_seen = iso(min(d.item.ts for d in docs))
+    label_terms = tp.label_terms(3)
     return {
         "id": tp.id,
-        "label": " · ".join(tp.label_terms(3)) or "Ohne Bezeichnung",
+        "label": " · ".join(label_terms) or "Ohne Bezeichnung",
+        "labelTerms": label_terms,
         "terms": tp.label_terms(6),
         "category": category,
         "offTopic": off_topic,
@@ -73,13 +76,15 @@ def _outlet_status(store: Store, settings: Settings) -> dict[str, dict]:
     return status
 
 
-def build(store: Store, settings: Settings) -> dict:
+def build(store: Store, settings: Settings, knowledge: bool = True) -> dict:
     core_order = [s.id for s in settings.sources if s.group == "kern"]
     topics = [tp for tp in topics_in_window(store, settings) if len(tp.outlets) >= 2]
     data = [_topic(tp, core_order) for tp in topics]
     # Die Website zeigt Themen mit mindestens zwei Kernquellen; der Rest bläht den Export nur auf
     data = [t for t in data if len(t["coverage"]["outletIds"]) >= 2]
     data.sort(key=lambda t: (len(t["coverage"]["outletIds"]), len(t["testOutletIds"]), t["lastSeen"]), reverse=True)
+    if knowledge:
+        enrich(data, store, settings)  # Ebene 2: Vorschläge für Fachquellen
     status = _outlet_status(store, settings)
     since = now() - timedelta(hours=settings.window_hours)
     return {
@@ -102,8 +107,8 @@ def build(store: Store, settings: Settings) -> dict:
     }
 
 
-def write(store: Store, settings: Settings) -> dict:
-    data = build(store, settings)
+def write(store: Store, settings: Settings, knowledge: bool = True) -> dict:
+    data = build(store, settings, knowledge)
     text = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
     store.save_radar(data["generatedAt"], text)  # Quelle für die Website auf Vercel
     if store.pg:

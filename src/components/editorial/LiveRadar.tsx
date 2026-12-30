@@ -1,12 +1,12 @@
 "use client";
 
-import { AlertTriangle, ChevronDown, CircleCheck, CircleX, ExternalLink, Link2, Radio, ShieldCheck } from "lucide-react";
+import { AlertTriangle, BookOpen, ChevronDown, CircleCheck, CircleX, ExternalLink, Link2, Radio, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { CATEGORIES } from "@/lib/taxonomy";
+import { CATEGORIES, PROVIDERS } from "@/lib/taxonomy";
 import type { CategoryId } from "@/lib/types";
-import type { RadarData, RadarOutlet, RadarTopic } from "@/lib/radar";
-import { cn, formatDateTime, formatDayTime } from "@/lib/format";
+import type { RadarData, RadarOutlet, RadarSource, RadarTopic } from "@/lib/radar";
+import { cn, formatDateTime, formatDayTime, formatShortDate } from "@/lib/format";
 import { CategoryBadge } from "../CategoryBadge";
 import { CoverageSegments } from "../CoverageMeter";
 
@@ -17,6 +17,13 @@ const OFF_TOPIC_LABEL: Record<string, string> = {
 };
 
 type CategoryFilter = "alle" | CategoryId | "ohne";
+
+const WORK_TYPE: Record<string, string> = {
+  article: "Fachartikel",
+  review: "Übersichtsarbeit",
+  "book-chapter": "Buchkapitel",
+  report: "Bericht",
+};
 
 const NEW_HOURS = 6;
 
@@ -114,6 +121,7 @@ export function LiveRadar({ data }: { data: RadarData }) {
               <li>• Gespeichert werden Überschrift, URL, Zeitstempel und Schlagworte. Keine Teaser, keine Volltexte, keine Artikelseiten.</li>
               <li>• Gebündelt wird lokal über gemeinsame Begriffe, ohne Sprachmodell.</li>
               <li>• Jede Quelle zählt pro Thema einmal. Schraffiert: Die Artikel beruhen vermutlich auf einer Agenturmeldung.</li>
+              <li>• Für die 40 meistbeachteten Themen werden mit den Begriffen der Bezeichnung passende Vorgänge im Bundestag-DIP und Fachliteratur bei OpenAlex gesucht.</li>
               <li>• Einträge werden nach 14 Tagen gelöscht.</li>
             </ul>
           </div>
@@ -124,6 +132,7 @@ export function LiveRadar({ data }: { data: RadarData }) {
               <li>• Lose verwandte Artikel können im selben Thema landen.</li>
               <li>• Medien mit News-Sitemap werden vollständiger erfasst als Medien mit nur einem Feed.</li>
               <li>• Die Agenturerkennung ist eine Heuristik.</li>
+              <li>• Fachquellen werden nur über Stichwörter gefunden. Viele Treffer passen nicht genau; sie sind Vorschläge für die Redaktion.</li>
             </ul>
           </div>
         </aside>
@@ -237,6 +246,8 @@ function TopicCard({ topic: t, core, byId, generatedAt }: {
         </p>
       )}
 
+      {t.knowledge && <Knowledge sources={t.knowledge.sources} queries={t.knowledge.queries} />}
+
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
@@ -277,6 +288,39 @@ function TopicCard({ topic: t, core, byId, generatedAt }: {
         </div>
       )}
     </li>
+  );
+}
+
+function Knowledge({ sources, queries }: { sources: RadarSource[]; queries: Record<string, string> }) {
+  return (
+    <div className="mt-4 rounded-xl bg-paper p-3">
+      <p className="flex items-center gap-1.5 text-xs font-medium text-ink-soft">
+        <BookOpen className="h-3.5 w-3.5" aria-hidden="true" /> Fachquellen
+        <span className="font-normal text-muted">· automatisch gefunden, ungeprüft</span>
+      </p>
+      {sources.length === 0 ? (
+        <p className="mt-1.5 text-xs text-muted">Keine passenden Treffer.</p>
+      ) : (
+        <ul className="mt-2 space-y-1.5">
+          {sources.map((s) => (
+            <li key={s.url} className="flex min-w-0 items-start gap-2 text-xs">
+              <span className={cn("shrink-0 whitespace-nowrap rounded px-1.5 py-px font-medium", PROVIDERS[s.provider].classes)}>
+                {s.provider}
+              </span>
+              <a href={s.url} target="_blank" rel="noopener noreferrer" className="min-w-0 flex-1 text-ink-soft underline-offset-2 hover:text-ink hover:underline">
+                <span className="line-clamp-2">{s.title}</span>
+              </a>
+              <span className="hidden shrink-0 text-right text-muted sm:block">
+                {[WORK_TYPE[s.kind] ?? s.kind, s.date && (s.date.length === 4 ? s.date : formatShortDate(s.date))].filter(Boolean).join(" · ")}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="mt-2 text-[11px] text-muted">
+        Gesucht: {Object.entries(queries).map(([provider, q]) => `${provider} „${q}“`).join(" · ")}
+      </p>
+    </div>
   );
 }
 

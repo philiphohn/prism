@@ -37,6 +37,17 @@ export interface RadarArticle {
   agency: string | null;
 }
 
+/** Ebene 2: automatisch gefundener Vorschlag für eine Fachquelle (ungeprüft) */
+export interface RadarSource {
+  provider: "Bundestag-DIP" | "OpenAlex";
+  title: string;
+  url: string;
+  /** ISO-Datum (DIP) oder Jahr (OpenAlex) */
+  date: string | null;
+  kind: string;
+  detail: string | null;
+}
+
 export interface RadarTopic {
   id: string;
   label: string;
@@ -52,6 +63,9 @@ export interface RadarTopic {
   articles: RadarArticle[];
   /** Artikel je Medium vor dem Kürzen der Liste für die Anzeige */
   articleCounts?: Record<string, number>;
+  labelTerms?: string[];
+  /** nur für die Themen mit der höchsten Medienabdeckung */
+  knowledge?: { sources: RadarSource[]; queries: Record<string, string> };
 }
 
 export interface RadarData {

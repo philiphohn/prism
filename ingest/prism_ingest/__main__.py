@@ -23,7 +23,7 @@ def _poll(store: Store, settings: config.Settings, force: bool, only: set[str] |
 
 def cmd_poll(store, settings, args) -> None:
     new = _poll(store, settings, args.force, set(args.only.split(",")) if args.only else None)
-    data = export.write(store, settings)
+    data = export.write(store, settings, not args.no_knowledge)
     target = "Datenbank" if store.pg else settings.radar_path
     log.info("%d neue Einträge · %d Themen mit mindestens zwei Medien → %s", new, len(data["topics"]), target)
     if args.public_log:
@@ -48,7 +48,7 @@ def cmd_run(store, settings, args) -> None:
     while not stop:
         new = _poll(store, settings, False, None)
         if new or not exported:
-            data = export.write(store, settings)
+            data = export.write(store, settings, not args.no_knowledge)
             exported = True
             log.info("%d neu · %d Themen exportiert", new, len(data["topics"]))
         due = fetch.next_due(store, settings)
@@ -60,7 +60,7 @@ def cmd_run(store, settings, args) -> None:
 
 
 def cmd_export(store, settings, args) -> None:
-    data = export.write(store, settings)
+    data = export.write(store, settings, not args.no_knowledge)
     log.info("%d Themen exportiert → %s", len(data["topics"]), settings.radar_path)
 
 
@@ -95,6 +95,8 @@ def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="prism_ingest", description="PRISM Ebene 1: Nachrichtenquellen abrufen und Themen erkennen")
     p.add_argument("--no-test", action="store_true", help="nur Kernquellen, ohne sources-test.toml")
     p.add_argument("-q", "--quiet", action="store_true")
+    p.add_argument("--no-knowledge", action="store_true",
+                   help="keine Fachquellen (Ebene 2) bei OpenAlex und Bundestag-DIP nachschlagen")
     p.add_argument("--public-log", action="store_true",
                    help="für öffentliche Logs: keine Quellennamen oder URLs ausgeben")
     sub = p.add_subparsers(dest="cmd", required=True)
