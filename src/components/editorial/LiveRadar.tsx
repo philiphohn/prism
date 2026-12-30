@@ -105,7 +105,7 @@ export function LiveRadar({ data }: { data: RadarData }) {
 
         <aside className="space-y-4">
           <SourceStatus title="Kernquellen" outlets={core} />
-          {test.length > 0 && <SourceStatus title="Testgruppe" outlets={test} note="Zählt nicht zur Medienabdeckung." />}
+          {test.length > 0 && <SourceStatus title="Testgruppe" outlets={test} note="Zählt nicht zur Medienabdeckung." compact />}
           <div className="card p-5">
             <h3 className="flex items-center gap-2 font-semibold"><ShieldCheck className="h-4 w-4 text-ev-good" aria-hidden="true" /> So funktioniert der Abruf</h3>
             <ul className="mt-3 space-y-2 text-sm text-ink-soft">
@@ -182,6 +182,7 @@ function Filters({ category, setCategory, hideOffTopic, setHideOffTopic, minOutl
 function TopicCard({ topic: t, core, byId, generatedAt }: {
   topic: RadarTopic; core: RadarOutlet[]; byId: Map<string, RadarOutlet>; generatedAt: string;
 }) {
+  const [open, setOpen] = useState(false);
   const n = t.coverage.outletIds.length;
   const isNew = hoursBetween(t.firstSeen, generatedAt) <= NEW_HOURS;
   const agencyIds = new Set(t.coverage.agencyClusters.flatMap((c) => c.outletIds));
@@ -236,12 +237,19 @@ function TopicCard({ topic: t, core, byId, generatedAt }: {
         </p>
       )}
 
-      <details className="group mt-3">
-        <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-sm font-medium text-ink-soft hover:text-ink [&::-webkit-details-marker]:hidden">
-          <ChevronDown className="h-4 w-4 transition-transform group-open:rotate-180" aria-hidden="true" />
-          Artikel anzeigen ({t.articleCount})
-        </summary>
-        <div className="mt-3 space-y-3 border-t border-line-soft pt-3">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        aria-controls={`artikel-${t.id}`}
+        className="mt-3 inline-flex items-center gap-1 text-sm font-medium text-ink-soft hover:text-ink"
+      >
+        <ChevronDown className={cn("h-4 w-4 transition-transform", open && "rotate-180")} aria-hidden="true" />
+        {open ? "Artikel ausblenden" : `Artikel anzeigen (${t.articleCount})`}
+      </button>
+      {/* erst beim Aufklappen rendern: hält die Seite bei vielen Themen klein */}
+      {open && (
+        <div id={`artikel-${t.id}`} className="mt-3 space-y-3 border-t border-line-soft pt-3">
           {grouped.map(({ outlet, articles }) => (
             <div key={outlet!.id}>
               <p className="text-xs font-medium text-ink">
@@ -261,15 +269,18 @@ function TopicCard({ topic: t, core, byId, generatedAt }: {
                   </li>
                 ))}
               </ul>
+              {(t.articleCounts?.[outlet!.id] ?? 0) > articles.length && (
+                <p className="mt-1 text-xs text-muted">… und {t.articleCounts![outlet!.id] - articles.length} weitere</p>
+              )}
             </div>
           ))}
         </div>
-      </details>
+      )}
     </li>
   );
 }
 
-function SourceStatus({ title, outlets, note }: { title: string; outlets: RadarOutlet[]; note?: string }) {
+function SourceStatus({ title, outlets, note, compact = false }: { title: string; outlets: RadarOutlet[]; note?: string; compact?: boolean }) {
   return (
     <div className="card p-5">
       <h3 className="font-semibold">{title}</h3>
@@ -294,7 +305,7 @@ function SourceStatus({ title, outlets, note }: { title: string; outlets: RadarO
                   {o.spectrum}{s?.lastFetch ? ` · Abruf ${formatDayTime(s.lastFetch)}` : " · noch nicht abgerufen"}
                 </p>
                 {!o.llmAllowed && <p className="text-xs text-ev-limited">Keine Verarbeitung durch Sprachmodelle (Lizenzvorbehalt)</p>}
-                {o.note && <p className="text-xs text-muted">{o.note}</p>}
+                {o.note && <p className={cn("text-xs text-muted", compact && "line-clamp-2")} title={compact ? o.note : undefined}>{o.note}</p>}
                 {s?.errors.map((e) => <p key={e} className="break-all text-xs text-ev-contested">{e}</p>)}
               </div>
             </li>

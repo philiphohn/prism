@@ -1,6 +1,11 @@
 # ingest/: Abruf der Nachrichtenquellen (Ebene 1)
 
-Ruft die RSS-Feeds und News-Sitemaps der Nachrichtenquellen ab, bündelt ähnliche Artikel lokal zu Themen und schreibt das Ergebnis nach `data/radar.json`. Der Prototyp zeigt es unter **`/redaktion/live`** an.
+Ruft die RSS-Feeds und News-Sitemaps der Nachrichtenquellen ab und bündelt ähnliche Artikel zu Themen. Der Prototyp zeigt das Ergebnis unter **`/redaktion/live`** an (passwortgeschützt).
+
+| Betrieb | Speicher | Abruf | Website liest |
+|---|---|---|---|
+| **lokal** | SQLite (`data/prism.sqlite3`) | `npm run ingest -- poll` oder `run` | `data/radar.json` |
+| **online** | Supabase (PostgreSQL), über `PRISM_DATABASE_URL` | GitHub Actions alle 15 Minuten | Tabelle `prism_radar` |
 
 ## Schnellstart
 
@@ -25,6 +30,30 @@ Weitere Befehle:
 
 Voraussetzung ist Python 3.11 oder neuer. Tests: `cd ingest && .venv/bin/python -m unittest discover -s tests -t .`
 
+Lokal ist `/redaktion/live` ohne Passwort nur mit `npm run dev` erreichbar. Für `npm start` muss `PRISM_LIVE_PASSWORD` gesetzt sein.
+
+## Online-Betrieb: Supabase, GitHub Actions, Vercel
+
+Vercel hat keine dauerhafte Festplatte und keinen Dauerprozess. Deshalb ruft GitHub Actions die Feeds ab (`.github/workflows/ingest.yml`) und schreibt alles in Supabase. Die Seite auf Vercel liest von dort.
+
+1. **Supabase-Projekt anlegen,** Region *Frankfurt (eu-central-1)*. Unter *Connect* den Connection-String des **Transaction Poolers** kopieren (Port 6543, mit Datenbank-Passwort). Die Tabellen `prism_*` legt der erste Abruf selbst an, mit Row Level Security. Ohne Policies sind sie damit über die öffentliche Supabase-API nicht erreichbar.
+2. **GitHub-Secrets setzen** (Repo → Settings → Secrets and variables → Actions):
+   ```bash
+   gh secret set PRISM_DATABASE_URL                                 # Connection-String einfügen
+   gh secret set PRISM_SOURCES_TOML < ingest/sources.toml
+   gh secret set PRISM_SOURCES_TEST_TOML < ingest/sources-test.toml # optional
+   gh secret set PRISM_BOT_CONTACT                                  # optional, z. B. mailto:…
+   ```
+3. **Umgebungsvariablen bei Vercel** (Project → Settings → Environment Variables), danach neu deployen:
+   - `PRISM_DATABASE_URL`: derselbe Connection-String
+   - `PRISM_LIVE_PASSWORD`: Passwort für `/redaktion/live`. Der Benutzername ist beliebig. Ohne Passwort antwortet die Seite online mit 503.
+4. **Ersten Abruf starten:** `gh workflow run ingest.yml` oder im Tab *Actions*. Danach läuft er alle 15 Minuten.
+
+Hinweise:
+- **Öffentliche Logs:** Die Logs öffentlicher Repos sind öffentlich. Der Workflow läuft deshalb mit `--public-log` und gibt nur Zahlen aus.
+- **Zeitplan:** GitHub startet geplante Läufe oft einige Minuten später. Nach 60 Tagen ohne Aktivität im Repo deaktiviert GitHub den Zeitplan.
+- **Quellen ändern:** Lokal `sources.toml` anpassen, dann das Secret neu setzen.
+
 ## Quellen
 
 Die Quellenauswahl ist noch nicht beschlossen. Deshalb sind die Dateien mit den echten Quellen **nicht versioniert** (siehe `.gitignore`). Als Vorlage dient `sources.example.toml`:
@@ -47,7 +76,7 @@ Eine Quelle neu aufnehmen:
 | Regel | Umsetzung |
 |---|---|
 | Nur offizielle Feeds und News-Sitemaps | Artikelseiten werden nie abgerufen |
-| robots.txt wird beachtet | nach RFC 9309: 24 Stunden gecacht; bei Serverfehlern wird nichts abgerufen |
+| robots.txt wird beachtet | Parser nach RFC 9309 (Protego), 24 Stunden gecacht. Strenger als die RFC: Bei 401, 403, 429, 5xx oder Netzfehlern wird nichts abgerufen |
 | Eigener User-Agent | `PRISM-Bot/0.1 (+https://github.com/philiphohn/prism)`. Eine Kontaktadresse lässt sich über `PRISM_BOT_CONTACT="mailto:…"` ergänzen |
 | Takt | Feeds alle 10, Sitemaps alle 30 Minuten, jeweils ±20 % |
 | Schonung der Server | bedingte Requests (ETag, If-Modified-Since); bei unverändertem Inhalt keine Verarbeitung; mindestens 2 Sekunden Abstand pro Host |

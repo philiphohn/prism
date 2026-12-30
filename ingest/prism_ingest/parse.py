@@ -7,6 +7,7 @@ Agenturkennung. Teaser, Autorennamen und Bilder werden verworfen.
 from __future__ import annotations
 
 import calendar
+from fnmatch import fnmatchcase
 import re
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
@@ -39,7 +40,8 @@ def _keep(url: str, source: Source) -> bool:
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https"):
         return False
-    return not any(parts.path.startswith(p) for p in source.exclude_paths)
+    # Präfix („/regionales/“) oder Muster mit * („*/dpa-*“)
+    return not any(fnmatchcase(parts.path, p) if "*" in p else parts.path.startswith(p) for p in source.exclude_paths)
 
 
 def _keywords(values: list[str]) -> list[str]:
@@ -87,8 +89,18 @@ def _date(value: str | None) -> datetime | None:
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
+class SitemapIndex(Exception):
+    """Statt einer News-Sitemap kam ein Index mit Verweisen auf Teil-Sitemaps."""
+
+    def __init__(self, children: list[str]):
+        super().__init__(f"Sitemap-Index mit {len(children)} Teil-Sitemaps")
+        self.children = children
+
+
 def parse_sitemap(body: bytes, source: Source) -> list[Item]:
     root = ET.fromstring(body)
+    if root.tag == f"{{{NS['sm']}}}sitemapindex":
+        raise SitemapIndex([loc for n in root.findall("sm:sitemap", NS) if (loc := n.findtext("sm:loc", "", NS).strip())])
     if root.tag != f"{{{NS['sm']}}}urlset":
         raise ValueError(f"keine News-Sitemap (Wurzelelement {root.tag})")
     items = []

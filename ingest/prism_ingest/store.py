@@ -1,28 +1,37 @@
-"""SQLite-Speicher für Artikel-Metadaten, Abrufzustand und robots.txt."""
+"""Speicher für Artikel-Metadaten, Abrufzustand, robots.txt und das exportierte Radar.
+
+Lokal ist das eine SQLite-Datei (ingest/data/prism.sqlite3). Ist PRISM_DATABASE_URL
+gesetzt, wird PostgreSQL verwendet, z. B. Supabase. Die Website auf Vercel liest das
+Radar dann direkt aus der Tabelle prism_radar.
+"""
 
 from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+TABLES = ("prism_items", "prism_fetch_state", "prism_robots", "prism_radar")
+
+# Zeitstempel als ISO-8601-Text (UTC), damit SQLite und PostgreSQL gleich vergleichen
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS items (
+CREATE TABLE IF NOT EXISTS prism_items (
   url        TEXT PRIMARY KEY,
   source_id  TEXT NOT NULL,
   title      TEXT NOT NULL,
-  published  TEXT,             -- Zeitstempel laut Medium (UTC, ISO 8601)
+  published  TEXT,             -- Zeitstempel laut Medium
   first_seen TEXT NOT NULL,
   last_seen  TEXT NOT NULL,
   keywords   TEXT NOT NULL DEFAULT '[]',
   agency     TEXT,             -- Agenturkennung aus dem Feed, z. B. „dpa“
   via        TEXT NOT NULL     -- feed, sitemap oder beides
 );
-CREATE INDEX IF NOT EXISTS items_source ON items (source_id);
+CREATE INDEX IF NOT EXISTS prism_items_source ON prism_items (source_id);
 
-CREATE TABLE IF NOT EXISTS fetch_state (
+CREATE TABLE IF NOT EXISTS prism_fetch_state (
   url           TEXT PRIMARY KEY,
   source_id     TEXT NOT NULL,
   kind          TEXT NOT NULL, -- feed | sitemap
@@ -38,13 +47,23 @@ CREATE TABLE IF NOT EXISTS fetch_state (
   last_new      INTEGER
 );
 
-CREATE TABLE IF NOT EXISTS robots (
+CREATE TABLE IF NOT EXISTS prism_robots (
   host       TEXT PRIMARY KEY,
   fetched_at TEXT NOT NULL,
   status     INTEGER NOT NULL,
   body       TEXT NOT NULL
 );
+
+-- Letzter Export für die Website (eine Zeile, JSON)
+CREATE TABLE IF NOT EXISTS prism_radar (
+  id           INTEGER PRIMARY KEY,
+  generated_at TEXT NOT NULL,
+  data         TEXT NOT NULL
+)
 """
+
+# Maßgeblicher Zeitpunkt: früherer Wert aus Veröffentlichung und erstem Abruf
+TS = "CASE WHEN published IS NOT NULL AND published < first_seen THEN published ELSE first_seen END"
 
 
 def now() -> datetime:
@@ -59,6 +78,11 @@ def iso(dt: datetime | None) -> str | None:
 
 def parse_iso(value: str | None) -> datetime | None:
     return datetime.fromisoformat(value) if value else None
+
+
+def _chunks(values: list, size: int = 500):
+    for i in range(0, len(values), size):
+        yield values[i:i + size]
 
 
 @dataclass
@@ -81,47 +105,97 @@ class Item:
 
 
 class Store:
-    def __init__(self, path: Path):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(path)
-        self.db.row_factory = sqlite3.Row
-        self.db.execute("PRAGMA journal_mode=WAL")
-        self.db.executescript(SCHEMA)
+    def __init__(self, path: Path, database_url: str | None = None):
+        self.pg = bool(database_url)
+        if self.pg:
+            import psycopg
+            from psycopg.rows import dict_row
+
+            # prepare_threshold=None: Prepared Statements vertragen sich nicht mit dem
+            # Transaction Pooler von Supabase (Port 6543)
+            self.db = psycopg.connect(database_url, autocommit=True, row_factory=dict_row,
+                                      prepare_threshold=None, connect_timeout=20)
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self.db = sqlite3.connect(path)
+            self.db.row_factory = sqlite3.Row
+            self.db.execute("PRAGMA journal_mode=WAL")
+        with self.tx():
+            for stmt in SCHEMA.split(";"):
+                if stmt.strip():
+                    self._x(stmt)
+            if self.pg:
+                # Supabase stellt das Schema public per API bereit. Ohne Policies sperrt RLS
+                # diesen Zugang; unsere direkte Verbindung als Tabellenbesitzer ist nicht betroffen.
+                for t in TABLES:
+                    self._x(f"ALTER TABLE {t} ENABLE ROW LEVEL SECURITY")
 
     def close(self) -> None:
         self.db.close()
 
+    @contextmanager
+    def tx(self):
+        if self.pg:
+            with self.db.transaction():
+                yield
+        else:
+            with self.db:
+                yield
+
+    def _x(self, sql: str, params: tuple | list = ()):
+        return self.db.execute(sql.replace("?", "%s") if self.pg else sql, params)
+
+    def _many(self, sql: str, rows: list[tuple]) -> None:
+        if not rows:
+            return
+        if self.pg:
+            with self.db.cursor() as cur:
+                cur.executemany(sql.replace("?", "%s"), rows)
+        else:
+            self.db.executemany(sql, rows)
+
     # ---------- Artikel ----------
 
     def upsert(self, items: list[Item], seen_at: datetime) -> int:
-        """Speichert neue Einträge und aktualisiert bekannte. Gibt die Zahl neuer Einträge zurück."""
-        new = 0
-        with self.db:
-            for it in items:
-                row = self.db.execute("SELECT * FROM items WHERE url = ?", (it.url,)).fetchone()
-                if row is None:
-                    new += 1
-                    self.db.execute(
-                        "INSERT INTO items VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                        (it.url, it.source_id, it.title, iso(it.published), iso(seen_at), iso(seen_at),
-                         json.dumps(it.keywords, ensure_ascii=False), it.agency, it.via),
-                    )
-                    continue
-                keywords = list(dict.fromkeys(json.loads(row["keywords"]) + it.keywords))
-                via = ",".join(sorted(set(row["via"].split(",")) | {it.via}))
-                self.db.execute(
-                    """UPDATE items SET title = ?, published = COALESCE(published, ?), last_seen = ?,
-                       keywords = ?, agency = COALESCE(agency, ?), via = ? WHERE url = ?""",
-                    (it.title, iso(it.published), iso(seen_at), json.dumps(keywords, ensure_ascii=False),
-                     it.agency, via, it.url),
-                )
-        return new
+        """Speichert neue Einträge und aktualisiert bekannte. Gibt die Zahl neuer Einträge zurück.
+
+        Arbeitet in Stapeln, damit auch eine entfernte Datenbank nur wenige Roundtrips braucht.
+        """
+        batch: dict[str, Item] = {}
+        for it in items:
+            batch.setdefault(it.url, it)
+        existing = {}
+        for chunk in _chunks(list(batch)):
+            marks = ",".join("?" * len(chunk))
+            for r in self._x(f"SELECT url, keywords, via FROM prism_items WHERE url IN ({marks})", chunk).fetchall():
+                existing[r["url"]] = r
+
+        seen, inserts, updates = iso(seen_at), [], []
+        for url, it in batch.items():
+            row = existing.get(url)
+            if row is None:
+                inserts.append((url, it.source_id, it.title, iso(it.published), seen, seen,
+                                json.dumps(it.keywords, ensure_ascii=False), it.agency, it.via))
+                continue
+            keywords = list(dict.fromkeys(json.loads(row["keywords"]) + it.keywords))
+            via = ",".join(sorted(set(row["via"].split(",")) | {it.via}))
+            updates.append((it.title, iso(it.published), seen, json.dumps(keywords, ensure_ascii=False),
+                            it.agency, via, url))
+        with self.tx():
+            self._many(
+                "INSERT INTO prism_items (url, source_id, title, published, first_seen, last_seen, keywords, agency, via) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (url) DO NOTHING",
+                inserts,
+            )
+            self._many(
+                "UPDATE prism_items SET title = ?, published = COALESCE(published, ?), last_seen = ?, "
+                "keywords = ?, agency = COALESCE(agency, ?), via = ? WHERE url = ?",
+                updates,
+            )
+        return len(inserts)
 
     def items_since(self, since: datetime) -> list[Item]:
-        rows = self.db.execute(
-            "SELECT * FROM items WHERE COALESCE(MIN(published, first_seen), first_seen) >= ?",
-            (iso(since),),
-        ).fetchall()
+        rows = self._x(f"SELECT * FROM prism_items WHERE {TS} >= ?", (iso(since),)).fetchall()
         return [
             Item(
                 url=r["url"], source_id=r["source_id"], title=r["title"],
@@ -134,47 +208,59 @@ class Store:
 
     def prune(self, retention_days: int, known_sources: set[str]) -> int:
         cutoff = iso(now() - timedelta(days=retention_days))
-        with self.db:
-            n = self.db.execute("DELETE FROM items WHERE last_seen < ?", (cutoff,)).rowcount
+        marks = ",".join("?" * len(known_sources))
+        known = tuple(sorted(known_sources))
+        with self.tx():
+            n = self._x("DELETE FROM prism_items WHERE last_seen < ?", (cutoff,)).rowcount
             # Einträge entfernter Quellen sofort löschen
-            marks = ",".join("?" * len(known_sources))
-            n += self.db.execute(f"DELETE FROM items WHERE source_id NOT IN ({marks})", tuple(known_sources)).rowcount
-            self.db.execute(f"DELETE FROM fetch_state WHERE source_id NOT IN ({marks})", tuple(known_sources))
+            n += self._x(f"DELETE FROM prism_items WHERE source_id NOT IN ({marks})", known).rowcount
+            self._x(f"DELETE FROM prism_fetch_state WHERE source_id NOT IN ({marks})", known)
         return n
 
     def counts_by_source(self, since: datetime) -> dict[str, int]:
-        rows = self.db.execute(
-            "SELECT source_id, COUNT(*) n FROM items WHERE COALESCE(MIN(published, first_seen), first_seen) >= ? "
-            "GROUP BY source_id",
-            (iso(since),),
+        rows = self._x(
+            f"SELECT source_id, COUNT(*) AS n FROM prism_items WHERE {TS} >= ? GROUP BY source_id", (iso(since),)
         ).fetchall()
         return {r["source_id"]: r["n"] for r in rows}
 
     # ---------- Abrufzustand ----------
 
-    def state(self, url: str) -> sqlite3.Row | None:
-        return self.db.execute("SELECT * FROM fetch_state WHERE url = ?", (url,)).fetchone()
+    def state(self, url: str):
+        return self._x("SELECT * FROM prism_fetch_state WHERE url = ?", (url,)).fetchone()
 
-    def states(self) -> list[sqlite3.Row]:
-        return self.db.execute("SELECT * FROM fetch_state ORDER BY source_id, kind, url").fetchall()
+    def states(self) -> list:
+        return self._x("SELECT * FROM prism_fetch_state ORDER BY source_id, kind, url").fetchall()
 
     def save_state(self, url: str, **fields) -> None:
-        with self.db:
-            self.db.execute(
-                "INSERT INTO fetch_state (url, source_id, kind) VALUES (?, ?, ?) ON CONFLICT(url) DO NOTHING",
+        with self.tx():
+            self._x(
+                "INSERT INTO prism_fetch_state (url, source_id, kind) VALUES (?, ?, ?) ON CONFLICT (url) DO NOTHING",
                 (url, fields.pop("source_id"), fields.pop("kind")),
             )
             if fields:
                 sets = ", ".join(f"{k} = ?" for k in fields)
-                self.db.execute(f"UPDATE fetch_state SET {sets} WHERE url = ?", (*fields.values(), url))
+                self._x(f"UPDATE prism_fetch_state SET {sets} WHERE url = ?", (*fields.values(), url))
 
     # ---------- robots.txt ----------
 
-    def robots(self, host: str) -> sqlite3.Row | None:
-        return self.db.execute("SELECT * FROM robots WHERE host = ?", (host,)).fetchone()
+    def robots(self, host: str):
+        return self._x("SELECT * FROM prism_robots WHERE host = ?", (host,)).fetchone()
 
     def save_robots(self, host: str, status: int, body: str) -> None:
-        with self.db:
-            self.db.execute(
-                "INSERT OR REPLACE INTO robots VALUES (?, ?, ?, ?)", (host, iso(now()), status, body)
+        with self.tx():
+            self._x(
+                "INSERT INTO prism_robots (host, fetched_at, status, body) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT (host) DO UPDATE SET fetched_at = excluded.fetched_at, status = excluded.status, "
+                "body = excluded.body",
+                (host, iso(now()), status, body),
+            )
+
+    # ---------- Export ----------
+
+    def save_radar(self, generated_at: str, data: str) -> None:
+        with self.tx():
+            self._x(
+                "INSERT INTO prism_radar (id, generated_at, data) VALUES (1, ?, ?) "
+                "ON CONFLICT (id) DO UPDATE SET generated_at = excluded.generated_at, data = excluded.data",
+                (generated_at, data),
             )

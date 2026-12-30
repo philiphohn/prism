@@ -41,6 +41,8 @@ class Settings:
     window_hours: int
     retention_days: int
     data_dir: Path
+    # PostgreSQL (z. B. Supabase) statt der lokalen SQLite-Datei
+    database_url: str | None = None
     sources: tuple[Source, ...] = field(default_factory=tuple)
 
     @property
@@ -110,5 +112,6 @@ def load(include_test: bool = True) -> Settings:
         window_hours=s.get("window_hours", 48),
         retention_days=s.get("retention_days", 14),
         data_dir=Path(os.environ.get("PRISM_DATA_DIR", INGEST_DIR / "data")),
+        database_url=os.environ.get("PRISM_DATABASE_URL") or None,
         sources=tuple(sources),
     )

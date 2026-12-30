@@ -1,0 +1,68 @@
+# Feed-Abruf für das Live-Themenradar (Ebene 1)
+#
+# Läuft alle 15 Minuten, ruft die fälligen Feeds ab und schreibt Artikel-Metadaten und
+# den Export in die Datenbank (Supabase). Die Website auf Vercel liest von dort.
+#
+# Benötigte Repository-Secrets:
+#   PRISM_DATABASE_URL       Connection-String von Supabase (Session oder Transaction Pooler)
+#   PRISM_SOURCES_TOML       Inhalt von ingest/sources.toml (nicht versioniert)
+# Optional:
+#   PRISM_SOURCES_TEST_TOML  Inhalt von ingest/sources-test.toml
+#   PRISM_BOT_CONTACT        Kontakt für den User-Agent, z. B. "mailto:…"
+#
+# Das Repo ist öffentlich und damit auch die Logs: Der Abruf läuft mit --public-log und
+# gibt nur Zahlen aus, keine Namen oder URLs der Quellen.
+
+name: Feed-Abruf
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: feed-abruf
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  poll:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: ingest/requirements.txt
+
+      - name: Abhängigkeiten
+        run: pip install -q -r ingest/requirements.txt
+
+      - name: Quellen aus Secrets
+        env:
+          SOURCES: ${{ secrets.PRISM_SOURCES_TOML }}
+          SOURCES_TEST: ${{ secrets.PRISM_SOURCES_TEST_TOML }}
+        run: |
+          if [ -z "$SOURCES" ]; then
+            echo "PRISM_SOURCES_TOML ist nicht gesetzt, Abruf übersprungen."
+            exit 0
+          fi
+          printf '%s\n' "$SOURCES" > ingest/sources.toml
+          if [ -n "$SOURCES_TEST" ]; then printf '%s\n' "$SOURCES_TEST" > ingest/sources-test.toml; fi
+
+      - name: Abruf und Export
+        working-directory: ingest
+        env:
+          PRISM_DATABASE_URL: ${{ secrets.PRISM_DATABASE_URL }}
+          PRISM_BOT_CONTACT: ${{ secrets.PRISM_BOT_CONTACT }}
+        run: |
+          if [ -z "$PRISM_DATABASE_URL" ] || [ ! -f sources.toml ]; then
+            echo "Datenbank oder Quellen nicht eingerichtet, Abruf übersprungen."
+            exit 0
+          fi
+          python -m prism_ingest --public-log poll

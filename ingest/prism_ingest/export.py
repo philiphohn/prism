@@ -77,6 +77,8 @@ def build(store: Store, settings: Settings) -> dict:
     core_order = [s.id for s in settings.sources if s.group == "kern"]
     topics = [tp for tp in topics_in_window(store, settings) if len(tp.outlets) >= 2]
     data = [_topic(tp, core_order) for tp in topics]
+    # Die Website zeigt Themen mit mindestens zwei Kernquellen; der Rest bläht den Export nur auf
+    data = [t for t in data if len(t["coverage"]["outletIds"]) >= 2]
     data.sort(key=lambda t: (len(t["coverage"]["outletIds"]), len(t["testOutletIds"]), t["lastSeen"]), reverse=True)
     status = _outlet_status(store, settings)
     since = now() - timedelta(hours=settings.window_hours)
@@ -102,9 +104,13 @@ def build(store: Store, settings: Settings) -> dict:
 
 def write(store: Store, settings: Settings) -> dict:
     data = build(store, settings)
+    text = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    store.save_radar(data["generatedAt"], text)  # Quelle für die Website auf Vercel
+    if store.pg:
+        return data
     path = settings.radar_path
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.write_text(text, encoding="utf-8")
     os.replace(tmp, path)  # atomar, damit die Website nie eine halbe Datei liest
     return data

@@ -42,7 +42,7 @@ npm run build && npm start
 - Strukturierte Mock-Daten in `src/data/`, Datenmodell in `src/lib/types.ts`
 - Datenzugriff gekapselt in `src/lib/api.ts`. Mit gesetzter `PRISM_API_URL` werden stattdessen die REST-Endpunkte des späteren FastAPI-Backends abgefragt (`/api/v1/topics`, `/api/v1/topics/{slug}`, `/api/v1/outlets`).
 - **Nachrichtenquellen konfigurieren:** `src/config/news-sources.ts` (Platzhalter der Demo) und `ingest/sources.toml` (echter Abruf; vorerst nicht versioniert, Vorlage `ingest/sources.example.toml`)
-- **Feed-Abruf und Themenerkennung (Ebene 1):** Python-Paket in `ingest/`. Es ruft RSS-Feeds und News-Sitemaps höflich ab (robots.txt, ETag, eigener User-Agent) und speichert nur Metadaten in SQLite. Gebündelt wird lokal ohne Sprachmodell. Einrichtung: `npm run ingest:setup`, Quellen aus der Vorlage in `ingest/sources.toml` eintragen, dann `npm run ingest -- poll`. Details stehen in [`ingest/README.md`](ingest/README.md).
+- **Feed-Abruf und Themenerkennung (Ebene 1):** Python-Paket in `ingest/`. Es ruft RSS-Feeds und News-Sitemaps höflich ab (robots.txt, ETag, eigener User-Agent) und speichert nur Metadaten in SQLite. Gebündelt wird lokal ohne Sprachmodell. Einrichtung: `npm run ingest:setup`, Quellen aus der Vorlage in `ingest/sources.toml` eintragen, dann `npm run ingest -- poll`. Online laufen der Abruf über GitHub Actions und der Speicher über Supabase. Die Seite ist per `PRISM_LIVE_PASSWORD` geschützt. Details stehen in [`ingest/README.md`](ingest/README.md).
 - Barrierearmut: semantisches HTML, Skip-Link, Fokusführung in Dialogen, Tastaturbedienung, `prefers-reduced-motion`, Evidenz nicht nur über Farbe unterscheidbar
 
 ### Geplante Zielarchitektur

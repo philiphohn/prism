@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Radio } from "lucide-react";
 import { LiveRadar } from "@/components/editorial/LiveRadar";
-import { loadRadar } from "@/lib/radar";
+import { loadRadar, type RadarTopic } from "@/lib/radar";
 
 export const metadata: Metadata = {
   title: "Live-Themenradar",
@@ -13,7 +13,15 @@ export const metadata: Metadata = {
 export const dynamic = "force-dynamic";
 
 /** Mehr Themen braucht die Ansicht nicht; der Rest sind meist Einzelfunde zweier Medien. */
-const MAX_TOPICS = 150;
+const MAX_TOPICS = 120;
+/** Links je Medium und Thema; hält die Seite klein */
+const MAX_LINKS_PER_OUTLET = 4;
+
+function trimArticles(t: RadarTopic): RadarTopic {
+  const counts: Record<string, number> = {};
+  const articles = t.articles.filter((a) => (counts[a.sourceId] = (counts[a.sourceId] ?? 0) + 1) <= MAX_LINKS_PER_OUTLET);
+  return { ...t, articles, articleCounts: counts };
+}
 
 export default async function LiveRadarPage() {
   const data = await loadRadar();
@@ -36,6 +44,6 @@ npm run ingest -- run      # oder im Dauerbetrieb`}
     );
   }
 
-  const topics = data.topics.filter((t) => t.coverage.outletIds.length >= 2).slice(0, MAX_TOPICS);
+  const topics = data.topics.filter((t) => t.coverage.outletIds.length >= 2).slice(0, MAX_TOPICS).map(trimArticles);
   return <LiveRadar data={{ ...data, topics }} />;
 }

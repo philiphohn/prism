@@ -111,3 +111,48 @@ class ClusterTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RobotsTest(unittest.TestCase):
+    def test_rfc9309_rules(self):
+        from prism_ingest.fetch import Robots
+
+        body = "User-agent: *\nAllow: /feed/$\nDisallow: /feed/\nDisallow: */comments/\n"
+        r = Robots(200, body)
+        self.assertTrue(r.can_fetch("PRISM-Bot", "https://example.org/feed/"))
+        self.assertFalse(r.can_fetch("PRISM-Bot", "https://example.org/feed/atom/"))
+        self.assertFalse(r.can_fetch("PRISM-Bot", "https://example.org/a/comments/"))
+
+    def test_status_codes(self):
+        from prism_ingest.fetch import Robots
+
+        self.assertTrue(Robots(404, "").can_fetch("PRISM-Bot", "https://example.org/feed"))
+        for status in (401, 403, 429, 500, 0):
+            self.assertFalse(Robots(status, "").can_fetch("PRISM-Bot", "https://example.org/feed"), status)
+
+    def test_exclude_pattern(self):
+        source = Source(id="t", name="T", group="test", kind="", spectrum="", owner="", feeds=(),
+                        exclude_paths=("*/dpa-*",))
+        feed = FEED.replace(b"/ausland/kuba-angriff.html", b"/berlin/dpa-kuba.html")
+        self.assertEqual([i.url for i in parse_feed(feed, source)], ["https://example.org/regionales/x.html"])
+
+
+class StoreTest(unittest.TestCase):
+    def test_sqlite_roundtrip(self):
+        import tempfile
+        from pathlib import Path
+
+        from prism_ingest.store import Store
+
+        with tempfile.TemporaryDirectory() as d:
+            store = Store(Path(d) / "t.sqlite3")
+            seen = datetime(2026, 12, 30, 10, tzinfo=timezone.utc)
+            items = parse_feed(FEED, SOURCE)
+            self.assertEqual(store.upsert(items, seen), 1)
+            self.assertEqual(store.upsert(items, seen), 0)
+            (it,) = store.items_since(seen - timedelta(hours=48))
+            self.assertEqual(it.keywords, ["Kuba"])
+            store.save_radar("2026-12-30T10:00:00Z", "{}")
+            store.save_radar("2026-12-30T10:10:00Z", '{"a":1}')
+            self.assertEqual(store._x("SELECT data FROM prism_radar").fetchall()[0]["data"], '{"a":1}')
+            store.close()

@@ -24,7 +24,13 @@ def _poll(store: Store, settings: config.Settings, force: bool, only: set[str] |
 def cmd_poll(store, settings, args) -> None:
     new = _poll(store, settings, args.force, set(args.only.split(",")) if args.only else None)
     data = export.write(store, settings)
-    log.info("%d neue Einträge · %d Themen mit mindestens zwei Medien → %s", new, len(data["topics"]), settings.radar_path)
+    target = "Datenbank" if store.pg else settings.radar_path
+    log.info("%d neue Einträge · %d Themen mit mindestens zwei Medien → %s", new, len(data["topics"]), target)
+    if args.public_log:
+        # Öffentliche Logs (GitHub Actions): nur Zahlen, keine Namen oder URLs der Quellen
+        errors = sum(1 for st in store.states() if st["last_error"])
+        print(f"Abruf abgeschlossen: {new} neue Einträge, {len(data['topics'])} Themen, "
+              f"{errors} von {len(store.states())} Feeds mit Fehler")
 
 
 def cmd_run(store, settings, args) -> None:
@@ -89,6 +95,8 @@ def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="prism_ingest", description="PRISM Ebene 1: Nachrichtenquellen abrufen und Themen erkennen")
     p.add_argument("--no-test", action="store_true", help="nur Kernquellen, ohne sources-test.toml")
     p.add_argument("-q", "--quiet", action="store_true")
+    p.add_argument("--public-log", action="store_true",
+                   help="für öffentliche Logs: keine Quellennamen oder URLs ausgeben")
     sub = p.add_subparsers(dest="cmd", required=True)
     sp = sub.add_parser("poll", help="fällige Feeds einmal abrufen und exportieren")
     sp.add_argument("--force", action="store_true", help="Zeitplan ignorieren (sparsam verwenden)")
@@ -102,10 +110,11 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("status", help="Abrufzustand je Feed")
     args = p.parse_args(argv)
 
-    logging.basicConfig(level=logging.WARNING if args.quiet else logging.INFO,
+    level = logging.CRITICAL if args.public_log else logging.WARNING if args.quiet else logging.INFO
+    logging.basicConfig(level=level,
                         format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
     settings = config.load(include_test=not args.no_test)
-    store = Store(settings.db_path)
+    store = Store(settings.db_path, settings.database_url)
     try:
         {"poll": cmd_poll, "run": cmd_run, "export": cmd_export, "show": cmd_show, "status": cmd_status}[args.cmd](store, settings, args)
     finally:

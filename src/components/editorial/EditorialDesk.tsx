@@ -4,7 +4,6 @@ import {
   AlertTriangle, Bot, Check, CheckCircle2, ChevronRight, CircleDot, ClipboardCheck, FileSearch, History,
   Inbox, Link2Off, Lock, Pencil, Radio, RotateCcw, Send, ShieldCheck, Sparkles, Trash2, Undo2, UserCheck, X,
 } from "lucide-react";
-import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { NEWS_OUTLETS } from "@/config/news-sources";
 import { CANDIDATES, THRESHOLD, type Candidate, type DraftClaim, type ReviewStatus } from "@/data/editorial";
@@ -263,9 +262,10 @@ export function EditorialDesk() {
           <span className="inline-flex items-center gap-2 rounded-full border border-line bg-surface px-3 py-1.5 text-sm">
             <span className="flex h-6 w-6 items-center justify-center rounded-full bg-violet-soft text-xs font-semibold text-violet-ink">DR</span> {ME}
           </span>
-          <Link href="/redaktion/live" className="inline-flex items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-sm text-ink-soft hover:bg-surface">
+          {/* normaler Link statt next/link: die Seite ist passwortgeschützt (Basic Auth) */}
+          <a href="/redaktion/live" className="inline-flex items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-sm text-ink-soft hover:bg-surface">
             <Radio className="h-4 w-4" aria-hidden="true" /> Live-Radar
-          </Link>
+          </a>
           <button onClick={reset} className="inline-flex items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-sm text-ink-soft hover:bg-surface">
             <RotateCcw className="h-4 w-4" aria-hidden="true" /> Demo zurücksetzen
           </button>
@@ -399,9 +399,9 @@ function Radar({ candidates, state, onOpen, onDiscard, onRestore, onRequest }: {
             <li>3. Pro Thema zählt jede Quelle einmal.</li>
             <li>4. Ab {THRESHOLD}/10 wird ein KI-Entwurf erstellt.</li>
           </ol>
-          <Link href="/redaktion/live" className="mt-3 inline-flex items-center gap-1.5 text-sm font-medium text-violet-ink hover:underline">
+          <a href="/redaktion/live" className="mt-3 inline-flex items-center gap-1.5 text-sm font-medium text-violet-ink hover:underline">
             <Radio className="h-4 w-4" aria-hidden="true" /> Live-Radar mit echten Feeds
-          </Link>
+          </a>
         </div>
         <div className="card p-5">
           <h3 className="flex items-center gap-2 font-semibold"><ShieldCheck className="h-4 w-4 text-ev-good" aria-hidden="true" /> Redaktionsregeln</h3>

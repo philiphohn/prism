@@ -8,15 +8,17 @@ import random
 import time
 import urllib.error
 import urllib.request
-import urllib.robotparser
+import xml.etree.ElementTree as ET
 import zlib
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlsplit
 
+from protego import Protego
+
 from .config import Settings, Source
-from .parse import parse_feed, parse_sitemap
+from .parse import SitemapIndex, parse_feed, parse_sitemap
 from .store import Store, iso, now, parse_iso
 
 log = logging.getLogger("prism_ingest")
@@ -26,6 +28,7 @@ TIMEOUT = 20
 MIN_HOST_GAP = 2.0  # Sekunden zwischen zwei Requests an denselben Host
 ROBOTS_TTL = timedelta(hours=24)
 MAX_BACKOFF = timedelta(hours=6)
+MAX_CHILD_SITEMAPS = 3  # aus einem Sitemap-Index nur die ersten (aktuellen) Teil-Sitemaps
 
 
 @dataclass
@@ -80,12 +83,33 @@ def _retry_after(value: str | None) -> timedelta | None:
         return None
 
 
+class Robots:
+    """robots.txt nach RFC 9309 (Protego: Platzhalter, längste Regel gewinnt, Allow vor Disallow).
+
+    Strenger als die RFC: Bei 401, 403 und 429 rufen wir nichts ab, weil der Server
+    Bots offenbar abweist. Andere 4xx (meist 404) bedeuten: keine Einschränkungen.
+    Bei 5xx oder Netzfehlern wird nichts abgerufen.
+    """
+
+    def __init__(self, status: int, body: str):
+        self.parser = Protego.parse(body) if status == 200 else None
+        self.allow_all = status != 200 and 400 <= status < 500 and status not in (401, 403, 429)
+
+    def can_fetch(self, agent: str, url: str) -> bool:
+        if self.parser is None:
+            return self.allow_all
+        return self.parser.can_fetch(url, agent)
+
+    def crawl_delay(self, agent: str) -> float:
+        return float(self.parser.crawl_delay(agent) or 0) if self.parser else 0.0
+
+
 class Fetcher:
     def __init__(self, store: Store, settings: Settings):
         self.store = store
         self.settings = settings
         self.robot_token = settings.user_agent.split("/")[0]
-        self._robots: dict[str, urllib.robotparser.RobotFileParser] = {}
+        self._robots: dict[str, Robots] = {}
         self._last_hit: dict[str, float] = {}
 
     # ---------- HTTP ----------
@@ -125,7 +149,7 @@ class Fetcher:
 
     # ---------- robots.txt (RFC 9309) ----------
 
-    def robots(self, host: str) -> urllib.robotparser.RobotFileParser:
+    def robots(self, host: str) -> Robots:
         if host in self._robots:
             return self._robots[host]
         row = self.store.robots(host)
@@ -135,19 +159,12 @@ class Fetcher:
             body = r.body.decode("utf-8", "replace") if r.status == 200 else ""
             status = r.status
             if status == 200 or 400 <= status < 500:
-                # Fehler nicht speichern, damit im nächsten Durchlauf erneut geprüft wird
+                # Server- und Netzfehler nicht speichern, damit der nächste Durchlauf erneut prüft
                 self.store.save_robots(host, status, body)
         else:
             status, body = row["status"], row["body"]
-        rp = urllib.robotparser.RobotFileParser()
-        if status == 200:
-            rp.parse(body.splitlines())
-        elif 400 <= status < 500:
-            rp.allow_all = True  # keine robots.txt: alles erlaubt
-        else:
-            rp.disallow_all = True  # Server- oder Netzfehler: vorsichtshalber nichts abrufen
-        self._robots[host] = rp
-        return rp
+        self._robots[host] = Robots(status, body)
+        return self._robots[host]
 
     # ---------- Abruf eines Feeds oder einer Sitemap ----------
 
@@ -171,7 +188,7 @@ class Fetcher:
                                   next_fetch=iso(started + ROBOTS_TTL))
             return 0
 
-        self._wait_for(host, float(rp.crawl_delay(self.robot_token) or 0))
+        self._wait_for(host, rp.crawl_delay(self.robot_token))
         r = self.get(t.url, st["etag"] if st else None, st["last_modified"] if st else None)
         failures = st["failures"] if st else 0
         jitter = random.uniform(0.8, 1.2)
@@ -201,7 +218,13 @@ class Fetcher:
             return 0
 
         try:
-            items = parse_feed(r.body, t.source) if t.kind == "feed" else parse_sitemap(r.body, t.source)
+            if t.kind == "feed":
+                items = parse_feed(r.body, t.source)
+            else:
+                try:
+                    items = parse_sitemap(r.body, t.source)
+                except SitemapIndex as index:
+                    items = self._child_sitemaps(t, index.children[:MAX_CHILD_SITEMAPS])
         except Exception as e:  # defekte Feeds dürfen den Lauf nicht abbrechen
             log.warning("%s: %s nicht lesbar: %s", t.source.id, t.url, e)
             self.store.save_state(t.url, **base, last_fetch=iso(started), last_status=200,
@@ -215,6 +238,23 @@ class Fetcher:
                               next_fetch=next_fetch, last_items=len(items), last_new=new)
         log.info("%s: %s → %d Einträge, %d neu", t.source.id, t.kind, len(items), new)
         return new
+
+
+    def _child_sitemaps(self, t: Target, urls: list[str]) -> list:
+        items = []
+        for url in urls:
+            host = urlsplit(url).netloc
+            rp = self.robots(host)
+            if not rp.can_fetch(self.robot_token, url):
+                continue
+            self._wait_for(host, rp.crawl_delay(self.robot_token))
+            r = self.get(url)
+            if r.status == 200 and not r.error:
+                try:
+                    items += parse_sitemap(r.body, t.source)
+                except (SitemapIndex, ET.ParseError, ValueError) as e:  # keine weitere Verschachtelung
+                    log.warning("%s: Teil-Sitemap %s übersprungen: %s", t.source.id, url, e)
+        return items
 
 
 def poll(store: Store, settings: Settings, force: bool = False, only: set[str] | None = None) -> int:
