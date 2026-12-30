@@ -16,6 +16,8 @@ export const dynamic = "force-dynamic";
 const MAX_TOPICS = 120;
 /** Links je Medium und Thema; hält die Seite klein */
 const MAX_LINKS_PER_OUTLET = 4;
+/** Drei ausgefallene 15-Minuten-Takte: Der Abruf läuft nicht (siehe ingest/supabase-takt.sql) */
+const STALE_MINUTES = 45;
 
 function trimArticles(t: RadarTopic): RadarTopic {
   const counts: Record<string, number> = {};
@@ -45,5 +47,6 @@ npm run ingest -- run      # oder im Dauerbetrieb`}
   }
 
   const topics = data.topics.filter((t) => t.coverage.outletIds.length >= 2).slice(0, MAX_TOPICS).map(trimArticles);
-  return <LiveRadar data={{ ...data, topics }} />;
+  const stale = Date.now() - Date.parse(data.generatedAt) > STALE_MINUTES * 60_000;
+  return <LiveRadar data={{ ...data, topics }} stale={stale} />;
 }

@@ -3,6 +3,10 @@
 # Läuft alle 15 Minuten, ruft die fälligen Feeds ab und schreibt Artikel-Metadaten und
 # den Export in die Datenbank (Supabase). Die Website auf Vercel liest von dort.
 #
+# Den Takt gibt Supabase vor: pg_cron startet den Workflow über die Dispatch-API, siehe
+# ingest/supabase-takt.sql. GitHubs eigener Zeitplan startet seit Herbst 2026 oft Stunden
+# zu spät oder gar nicht und bleibt nur als Rückfall.
+#
 # Benötigte Repository-Secrets:
 #   PRISM_DATABASE_URL       Connection-String von Supabase (Session oder Transaction Pooler)
 #   PRISM_SOURCES_TOML       Inhalt von ingest/sources.toml (nicht versioniert)
@@ -18,8 +22,7 @@ name: Feed-Abruf
 
 on:
   schedule:
-    # Nicht zur vollen Viertelstunde: Dann ist GitHub am stärksten ausgelastet und lässt
-    # geplante Läufe laut Dokumentation verspätet oder gar nicht starten.
+    # Rückfall, falls der Supabase-Takt ausfällt. Versetzt zu dessen Viertelstunden.
     - cron: "7,22,37,52 * * * *"
   workflow_dispatch:
 

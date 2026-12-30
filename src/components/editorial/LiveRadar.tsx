@@ -40,7 +40,7 @@ function shortUrl(url: string) {
   return u.hostname.replace(/^www\./, "") + path;
 }
 
-export function LiveRadar({ data }: { data: RadarData }) {
+export function LiveRadar({ data, stale = false }: { data: RadarData; stale?: boolean }) {
   const core = data.outlets.filter((o) => o.group === "kern");
   const test = data.outlets.filter((o) => o.group === "test");
   const byId = useMemo(() => new Map(data.outlets.map((o) => [o.id, o])), [data.outlets]);
@@ -84,7 +84,9 @@ export function LiveRadar({ data }: { data: RadarData }) {
           <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="font-serif text-2xl font-semibold">Erkannte Themen</h2>
             <span className="text-sm text-muted">
-              Stand {formatDateTime(data.generatedAt)} · letzte {data.windowHours} Std. · {data.stats.items.toLocaleString("de-DE")} Artikel
+              Stand {formatDateTime(data.generatedAt)}
+              {stale && <strong className="font-medium text-ev-limited"> (veraltet, der Abruf läuft nicht)</strong>}
+              {" "}· letzte {data.windowHours} Std. · {data.stats.items.toLocaleString("de-DE")} Artikel
             </span>
           </div>
 

@@ -5,7 +5,7 @@ Ruft die RSS-Feeds und News-Sitemaps der Nachrichtenquellen ab und bündelt ähn
 | Betrieb | Speicher | Abruf | Website liest |
 |---|---|---|---|
 | **lokal** | SQLite (`data/prism.sqlite3`) | `npm run ingest -- poll` oder `run` | `data/radar.json` |
-| **online** | Supabase (PostgreSQL), über `PRISM_DATABASE_URL` | GitHub Actions alle 15 Minuten | Tabelle `prism_radar` |
+| **online** | Supabase (PostgreSQL), über `PRISM_DATABASE_URL` | GitHub Actions, alle 15 Minuten von Supabase gestartet | Tabelle `prism_radar` |
 
 ## Schnellstart
 
@@ -48,11 +48,13 @@ Vercel hat keine dauerhafte Festplatte und keinen Dauerprozess. Deshalb ruft Git
 3. **Umgebungsvariablen bei Vercel** (Project → Settings → Environment Variables), danach neu deployen:
    - `PRISM_DATABASE_URL`: derselbe Connection-String
    - `PRISM_LIVE_PASSWORD`: Passwort für `/redaktion/live`. Der Benutzername ist beliebig. Ohne Passwort antwortet die Seite online mit 503.
-4. **Ersten Abruf starten:** `gh workflow run ingest.yml` oder im Tab *Actions*. Danach läuft er alle 15 Minuten.
+4. **Ersten Abruf starten:** `gh workflow run ingest.yml` oder im Tab *Actions*.
+5. **Takt einrichten:** Token anlegen und `supabase-takt.sql` im SQL Editor von Supabase ausführen, die Schritte stehen in der Datei. Danach startet Supabase den Abruf alle 15 Minuten.
 
 Hinweise:
 - **Öffentliche Logs:** Die Logs öffentlicher Repos sind öffentlich. Der Workflow läuft deshalb mit `--public-log` und gibt nur Zahlen aus.
-- **Zeitplan:** GitHub startet geplante Läufe oft einige Minuten später. Nach 60 Tagen ohne Aktivität im Repo deaktiviert GitHub den Zeitplan.
+- **Takt:** GitHubs eigener Zeitplan (`schedule`) startet Läufe seit Herbst 2026 oft Stunden zu spät oder gar nicht, im Dezember 2026 hier über neun Stunden lang keinen einzigen. Über die API gestartete Läufe beginnen nach Sekunden. Deshalb gibt Supabase den Takt vor, der GitHub-Zeitplan bleibt als Rückfall. Laufen beide, wartet ein Lauf auf den anderen und findet kaum fällige Feeds.
+- **Token erneuern:** Das Token für den Takt läuft nach einem Jahr ab. Dann `supabase-takt.sql` mit neuem Token noch einmal ausführen. Ob der Takt läuft, zeigen die Abfragen am Ende der Datei.
 - **Quellen ändern:** Lokal `sources.toml` anpassen, dann das Secret neu setzen.
 
 ## Quellen
