@@ -63,7 +63,7 @@ export function LiveRadar({ data, stale = false }: { data: RadarData; stale?: bo
           <p className="eyebrow flex items-center gap-2"><Radio className="h-3.5 w-3.5" aria-hidden="true" /> Interner Bereich · Live-Daten</p>
           <h1 className="mt-2 font-serif text-4xl font-semibold">Live-Themenradar</h1>
           <p className="mt-1 max-w-2xl text-ink-soft">
-            Echte Abrufe der {core.length} Kernquellen. Ähnliche Artikel werden automatisch und ohne KI zu Themen gebündelt.{" "}
+            Echte Abrufe der {core.length} Kernquellen. Ähnliche Artikel werden automatisch zu Themen gebündelt, ohne externen KI-Dienst.{" "}
             <strong className="text-ink">Nichts davon ist redaktionell geprüft.</strong>
           </p>
         </div>
@@ -121,7 +121,11 @@ export function LiveRadar({ data, stale = false }: { data: RadarData; stale?: bo
               <li>• Nur offizielle RSS-Feeds und News-Sitemaps, alle 10 bis 30 Minuten, mit bedingten Requests.</li>
               <li>• robots.txt wird beachtet. Eigener User-Agent: <code className="break-all text-xs">{data.userAgent}</code></li>
               <li>• Gespeichert werden Überschrift, URL, Zeitstempel und Schlagworte. Keine Teaser, keine Volltexte, keine Artikelseiten.</li>
-              <li>• Gebündelt wird lokal über gemeinsame Begriffe, ohne Sprachmodell.</li>
+              {data.stats.semantic ? (
+                <li>• Gebündelt wird über gemeinsame Begriffe und die Bedeutung der Überschriften. Die Bedeutung berechnet ein kleines offenes Sprachmodell im Abruf selbst, kein externer KI-Dienst. Quellen mit Lizenzvorbehalt gegen KI werden nur über Begriffe zugeordnet.</li>
+              ) : (
+                <li>• Gebündelt wird über gemeinsame Begriffe, ohne Sprachmodell.</li>
+              )}
               <li>• Jede Quelle zählt pro Thema einmal. Schraffiert: Die Artikel beruhen vermutlich auf einer Agenturmeldung.</li>
               <li>• Für die 40 meistbeachteten Themen werden mit den Begriffen der Bezeichnung passende Vorgänge im Bundestag-DIP und Fachliteratur bei OpenAlex gesucht.</li>
               <li>• Einträge werden nach 14 Tagen gelöscht.</li>

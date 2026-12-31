@@ -13,9 +13,11 @@ Gezogen wird geschichtet nach Ähnlichkeit und danach, ob die Einstellung beim Z
 die Artikel zusammenlegt. So landen vor allem Grenzfälle in der Stichprobe. Jede
 Schicht wird beim Auswerten mit ihrem Anteil an allen Paaren gewichtet. Paare mit
 fast keinen gemeinsamen Begriffen, die erst eine andere Einstellung zusammenlegt,
-liegen in keiner Schicht. Für sie gilt der Anteil aus Prüfpaaren, die
-`paare --pruefen EINSTELLUNG` genau aus solchen Paaren zieht (Schicht „neu-0“).
-Fehlen Prüfpaare, wird ersatzweise die Schicht „gleich-0“ verwendet. Die Spalte
+liegen in keiner Schicht. Für sie gelten Prüfpaare, die `paare --pruefen EINSTELLUNG`
+genau aus solchen Paaren zieht (Schicht „neu-EINSTELLUNG“). Jede Serie von Prüfpaaren
+deckt den Bereich ab, aus dem sie gezogen wurde. Legt eine andere Einstellung darüber
+hinaus Paare zusammen, gilt dort der Anteil aller Prüfpaare. Fehlen Prüfpaare, wird
+ersatzweise die Schicht „gleich-0“ verwendet. Die Spalte
 „geschätzt“ zeigt, wie viele Paare das betrifft. Paare mit fast keinen gemeinsamen
 Begriffen, die keine Einstellung zusammenlegt, gelten als verschiedene Themen.
 
@@ -38,18 +40,20 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from .cluster import JOIN_THRESHOLD, MERGE_THRESHOLD, Doc, Topic, bundle, vectorize
+from . import embed
+from .cluster import MIXED_JOIN, MIXED_MERGE, SEMANTIC_WEIGHT, Doc, Topic, bundle, vectorize
 from .config import Settings
 from .store import Store, iso, now, parse_iso
 
 LOW = 0.1  # darunter: fast keine gemeinsamen Begriffe
 BANDS = (0.0, LOW, 0.2, 0.35, 0.5, 1.01)
 PER_STRATUM = 25
-CHECK = "neu-0"  # Prüfpaare: zusammengelegt erst durch eine andere Einstellung, kaum gemeinsame Begriffe
+CHECK = "neu-"  # Prüfpaare: zusammengelegt erst durch eine andere Einstellung, kaum gemeinsame Begriffe
 FIELDS = ["nr", "gleiches_thema", "medium_a", "titel_a", "medium_b", "titel_b", "aehnlichkeit",
           "schicht", "schicht_paare", "url_a", "url_b", "stand", "einstellung"]
 YES, NO = {"j", "ja", "y", "1"}, {"n", "nein", "0"}
 RESAMPLES = 300
+MIN_CHECK = 10  # so viele Prüfpaare braucht ein Bereich für einen eigenen Anteil
 
 Variant = Callable[[list[Doc]], list[Topic]]
 
@@ -63,25 +67,31 @@ def snapshot(store: Store, settings: Settings, at: datetime) -> list[Doc]:
     since = at - timedelta(hours=settings.window_hours)
     groups = {s.id: s.group for s in settings.sources}
     items = [i for i in store.items_since(since) if i.source_id in groups and i.first_seen <= at]
-    return vectorize(items, groups)
+    docs = vectorize(items, groups)
+    embed.attach(docs, settings)
+    return docs
 
 
 def _setting(text: str) -> Variant:
-    """„Zuordnen/Zusammenführen“, z. B. „0.30/0.40“ → Bündelung mit diesen Schwellen."""
-    join, merge = (float(x) for x in text.split("/")[:2])
-    return lambda docs: bundle(docs, join, merge)
+    """„Zuordnen/Zusammenführen“ nur über Begriffe, z. B. „0.30/0.40“, oder
+    „Gewicht der Bedeutung/Zuordnen/Zusammenführen“, z. B. „0.50/0.42/0.55“."""
+    values = [float(x) for x in text.split("/")]
+    if len(values) == 2:
+        return lambda docs: bundle(docs, values[0], values[1], weight=0)
+    weight, join, merge = values[:3]
+    return lambda docs: bundle(docs, weight=weight, mixed_join=join, mixed_merge=merge)
 
 
 def current_name() -> str:
-    return f"{JOIN_THRESHOLD:.2f}/{MERGE_THRESHOLD:.2f}"
+    return f"{SEMANTIC_WEIGHT:.2f}/{MIXED_JOIN:.2f}/{MIXED_MERGE:.2f}"
 
 
 def variants(specs: list[str]) -> dict[str, Variant]:
     return {spec: _setting(spec) for spec in specs}
 
 
-def grid(joins, merges) -> list[str]:
-    return [f"{j:.2f}/{m:.2f}" for j in joins for m in merges]
+def grid(weights, joins, merges) -> list[str]:
+    return [f"{w:.2f}/{j:.2f}/{m:.2f}" for w in weights for j in joins for m in merges]
 
 
 # ---------- Paare und Schichten ----------
@@ -163,8 +173,15 @@ def draw_pairs(store: Store, settings: Settings, extra: int | None = None, check
     similar = similar_pairs(docs)
     base_same = _same_topic_pairs(_setting(setting)(docs))
     if check:
-        strata = {CHECK: [k for k in _same_topic_pairs(_setting(check)(docs)) if k not in similar and k not in base_same]}
-        quota = {CHECK: extra}
+        # Nur aus dem Bereich, den frühere Prüfserien noch nicht abdecken
+        earlier: set = set()
+        for h in {r["schicht"] for r in rows if r["schicht"].startswith(CHECK)}:
+            try:
+                earlier |= _outside(_setting(h[len(CHECK):])(docs), similar, base_same)
+            except ValueError:
+                pass
+        strata = {CHECK + check: sorted(_outside(_setting(check)(docs), similar, base_same) - earlier)}
+        quota = {CHECK + check: extra}
     else:
         strata = _strata(similar, base_same)
         quota = _allocate(strata, rows, extra) if extra else {h: PER_STRATUM for h in strata}
@@ -218,11 +235,26 @@ def read_pairs(path: Path) -> list[dict]:
     return rows
 
 
-def _rate(rows: list[dict]) -> float:
-    return sum(r["label"] for r in rows) / len(rows) if rows else 0.0
+def _outside(topics: list[Topic], similar: dict, base_same: set) -> set[tuple[str, str]]:
+    """Zusammengelegte Paare ohne gemeinsame Begriffe, die in keiner Schicht liegen."""
+    return {key for key in _same_topic_pairs(topics) if key not in similar and key not in base_same}
 
 
-def _estimate(strata: dict[str, list[tuple[bool, bool]]], sizes: dict[str, int], extra: int, rate: float):
+def _extra_true(regions: list[tuple[int, list[bool]]], rest: int, inside: list[bool], fallback: list[bool]) -> float:
+    """Geschätzte Zahl zusammengehöriger Paare unter denen außerhalb der Schichten.
+
+    Je Bereich einer Prüfserie gilt deren Anteil, wenn genug Prüfpaare darin liegen. Sonst und
+    für den Rest gilt der Anteil aller Prüfpaare in diesen Paaren, notfalls aller Prüfpaare.
+    """
+    base = inside if len(inside) >= MIN_CHECK else fallback
+    default = sum(base) / len(base) if base else 0.0
+    total = rest * default
+    for size, labels in regions:
+        total += size * (sum(labels) / len(labels) if len(labels) >= MIN_CHECK else default)
+    return total
+
+
+def _estimate(strata: dict[str, list[tuple[bool, bool]]], sizes: dict[str, int], extra: int, extra_true: float):
     """Gewichtete Schätzung aus (Urteil, zusammengelegt) je Schicht → Genauigkeit, Vollständigkeit, F1."""
     tp = pred = pos = 0.0
     for h, obs in strata.items():
@@ -231,7 +263,7 @@ def _estimate(strata: dict[str, list[tuple[bool, bool]]], sizes: dict[str, int],
         pred += w * sum(same for _, same in obs)
         pos += w * sum(label for label, _ in obs)
     # Nur für die Genauigkeit: Die Vollständigkeit bezieht sich auf die Paare in den Schichten
-    tp_all = tp + extra * rate
+    tp_all = tp + extra_true
     pred += extra
     p, r = (tp_all / pred if pred else 0.0), (tp / pos if pos else 0.0)
     return p, r, (2 * p * r / (p + r) if p + r else 0.0)
@@ -253,27 +285,50 @@ def score(store: Store, settings: Settings, rows: list[dict], variants: dict[str
     by_stratum: dict[str, list[dict]] = defaultdict(list)
     for r in labeled:
         by_stratum[r["schicht"]].append(r)
-    checked = by_stratum.pop(CHECK, [])
-    low = checked or by_stratum.get("gleich-0", [])
 
     # Schichten beziehen sich auf die Einstellung beim Ziehen der Stichprobe
     similar = similar_pairs(docs)
     base_same = _same_topic_pairs(_setting(rows[0]["einstellung"])(docs))
 
+    # Prüfserien in der Reihenfolge, in der sie gezogen wurden, mit dem Bereich, aus dem sie stammen
+    series = sorted((h for h in by_stratum if h.startswith(CHECK)), key=lambda h: int(by_stratum[h][0]["nr"]))
+    checks = {h: [((r["url_a"], r["url_b"]), r["label"]) for r in by_stratum.pop(h)] for h in series}
+    pools = {}
+    for h in series:
+        try:
+            pools[h] = _outside(_setting(h[len(CHECK):])(docs), similar, base_same)
+        except ValueError:  # ältere Serie ohne Einstellung im Namen
+            pools[h] = set()
+    fallback = {"_low": [(None, r["label"]) for r in by_stratum.get("gleich-0", [])]} if not series else {}
+
     rng = random.Random(7)
-    resamples = [{h: [rng.randrange(len(rs)) for _ in rs] for h, rs in [*by_stratum.items(), ("_low", low)]}
-                 for _ in range(RESAMPLES)]
+    groups = {**{h: rs for h, rs in by_stratum.items()}, **checks, **fallback}
+    resamples = [{h: [rng.randrange(len(rs)) for _ in rs] for h, rs in groups.items()} for _ in range(RESAMPLES)]
+
+    def extra_true(outside: set, regions: list[tuple[str, set]], pick) -> float:
+        rows_in = {h: [lab for key, lab in pick(h) if key in region] for h, region in regions}
+        inside = [lab for h in series for key, lab in pick(h) if key in outside]
+        every = [lab for h in [*series, *fallback] for _, lab in pick(h)]
+        covered = sum(len(region) for _, region in regions)
+        return _extra_true([(len(region), rows_in[h]) for h, region in regions], len(outside) - covered, inside, every)
+
     results, reference = [], None
     for name, variant in variants.items():
         topics = variant(docs)
         topic_of = {d.item.url: i for i, tp in enumerate(topics) for d in tp.docs}
         obs = {h: [(r["label"], topic_of.get(r["url_a"], -1) == topic_of.get(r["url_b"], -2)) for r in rs]
                for h, rs in by_stratum.items()}
-        # Zusammengelegte Paare ohne gemeinsame Begriffe, die in keiner Schicht liegen
-        extra = sum(1 for key in _same_topic_pairs(topics) if key not in similar and key not in base_same)
-        p, r, f1 = _estimate(obs, sizes, extra, _rate(low))
+        outside = _outside(topics, similar, base_same)
+        regions, assigned = [], set()
+        for h in series:
+            region = (outside & pools[h]) - assigned
+            assigned |= region
+            regions.append((h, region))
+        extra = len(outside)
+        p, r, f1 = _estimate(obs, sizes, extra, extra_true(outside, regions, lambda h: groups[h]))
         boot = [_estimate({h: [obs[h][i] for i in s[h]] for h in obs}, sizes, extra,
-                          _rate([low[i] for i in s["_low"]]))[2] for s in resamples]
+                          extra_true(outside, regions, lambda h: [groups[h][i] for i in s[h]]))[2]
+                for s in resamples]
         reference = reference or boot
         results.append(Score(name, p, r, f1, _interval(boot), _interval([b - a for a, b in zip(reference, boot)]),
                              len(labeled), sum(1 for t in topics if len(t.outlets) >= 2), extra))

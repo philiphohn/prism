@@ -72,7 +72,8 @@ export interface RadarData {
   generatedAt: string;
   windowHours: number;
   userAgent: string;
-  stats: { items: number; topics: number; sources: number };
+  /** semantic: Bündelung auch über Bedeutungsvektoren (fehlt in älteren Exporten) */
+  stats: { items: number; topics: number; sources: number; semantic?: boolean };
   outlets: RadarOutlet[];
   topics: RadarTopic[];
 }

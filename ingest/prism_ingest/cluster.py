@@ -1,9 +1,11 @@
-"""Themenerkennung ohne Sprachmodell.
+"""Themenerkennung aus Begriffen und Bedeutung.
 
 Jeder Artikel wird als gewichteter Begriffsvektor dargestellt (TF-IDF über
-Überschrift, Dachzeile, Schlagworte und URL-Slug). Artikel werden in zeitlicher
-Reihenfolge dem ähnlichsten Thema zugeordnet oder eröffnen ein neues. Danach
-werden sehr ähnliche Themen zusammengeführt.
+Überschrift, Dachzeile, Schlagworte und URL-Slug). Dazu kommt, wo die Quelle es
+erlaubt, ein Bedeutungsvektor der Überschrift aus einem kleinen lokalen Sprachmodell
+(siehe embed.py). Die Ähnlichkeit ist dann je zur Hälfte Begriff und Bedeutung, sonst
+nur Begriff. Artikel werden in zeitlicher Reihenfolge dem ähnlichsten Thema zugeordnet
+oder eröffnen ein neues. Danach werden sehr ähnliche Themen zusammengeführt.
 
 Die Schwellen sind an bewerteten Artikelpaaren gemessen (`python -m prism_ingest bewerten`).
 """
@@ -15,16 +17,21 @@ import math
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
+import numpy as np
+
 from .store import Item
 from .text import OFF_TOPIC, SECTION_HINTS, clean_keyword, fold, section_hint, split_kicker, tokens, url_parts
 
 WEIGHT = {"kicker": 1.5, "title": 1.0, "keyword": 1.2, "slug": 0.5}
 MAX_TERM_WEIGHT = 3.0
 MAX_DF_RATIO = 0.1  # Begriffe in mehr als 10 % der Artikel sind zu allgemein
-# Stand 30.12.2026, 391 bewertete Paare: Genauigkeit 77 %, Vollständigkeit 60 %
-# (vorher 0,32/0,45: 81 % und 48 %)
+# Nur Begriffe: für Quellen ohne Bedeutungsvektor und wenn das Modell fehlt
 JOIN_THRESHOLD = 0.30
 MERGE_THRESHOLD = 0.40
+# Begriffe und Bedeutung, siehe ingest/README.md („Bündelung messen“)
+SEMANTIC_WEIGHT = 0.5
+MIXED_JOIN = 0.42
+MIXED_MERGE = 0.45
 DUPLICATE_JACCARD = 0.6
 CATEGORIES = {"politik", "gesellschaft", "wirtschaft", "wissenschaft", "technologie"}
 
@@ -38,6 +45,7 @@ class Doc:
     hint: str | None
     title_terms: frozenset[str]
     vec: dict[str, float] = field(default_factory=dict)
+    emb: np.ndarray | None = None  # Bedeutungsvektor, normiert
 
 
 @dataclass
@@ -218,37 +226,78 @@ def vectorize(items: list[Item], groups: dict[str, str]) -> list[Doc]:
 
 
 def cluster(items: list[Item], groups: dict[str, str]) -> list[Topic]:
+    """Nur über Begriffe, ohne Bedeutungsvektoren (für Tests und schnelle Prüfungen)."""
     return bundle(vectorize(items, groups))
 
 
-def bundle(docs: list[Doc], join: float = JOIN_THRESHOLD, merge: float = MERGE_THRESHOLD) -> list[Topic]:
-    """Bündelt die Artikel zu Themen. Die Schwellen sind Parameter, damit `bewerten` sie vergleichen kann."""
+def bundle(docs: list[Doc], join: float = JOIN_THRESHOLD, merge: float = MERGE_THRESHOLD,
+           weight: float = SEMANTIC_WEIGHT, mixed_join: float = MIXED_JOIN,
+           mixed_merge: float = MIXED_MERGE) -> list[Topic]:
+    """Bündelt die Artikel zu Themen. Die Schwellen sind Parameter, damit `bewerten` sie vergleichen kann.
+
+    `join`/`merge` gelten für den Vergleich nur über Begriffe, `mixed_join`/`mixed_merge`
+    für die Mischung, in die die Bedeutung mit `weight` eingeht. `weight=0` heißt: nur Begriffe.
+    """
+    docs = sorted((d for d in docs if d.vec or (weight and d.emb is not None)), key=lambda d: d.item.ts)
+    # Zeile in E je Artikel mit Bedeutungsvektor
+    rows = {k: r for r, k in enumerate(k for k, d in enumerate(docs) if weight and d.emb is not None)}
+    E = np.array([docs[k].emb for k in rows], dtype=np.float32) if rows else np.zeros((0, 1), np.float32)
+    S = E @ E.T  # Ähnlichkeit je Artikelpaar
+
     # 1. Artikel nacheinander dem ähnlichsten Thema zuordnen
     topics: list[Topic] = []
     index: dict[str, set[int]] = defaultdict(set)
-    for d in sorted(docs, key=lambda d: d.item.ts):
-        if not d.vec:
-            continue
-        candidates = {i for t in d.vec for i in index[t]}
-        best, best_sim = None, 0.0
-        for i in candidates:
-            sim = topics[i].similarity(d.vec)
-            if sim > best_sim:
-                best, best_sim = i, sim
-        if best is None or best_sim < join:
+    sem_norm2: list[float] = []  # Quadrat der Länge der Vektorsumme je Thema
+    seen_rows: list[int] = []
+    seen_topics: list[int] = []
+    for k, d in enumerate(docs):
+        lexical = {i: topics[i].similarity(d.vec) for i in {i for t in d.vec for i in index[t]}}
+        r = rows.get(k)
+        dots = semantic = None
+        if r is not None and seen_rows:
+            dots = np.bincount(seen_topics, weights=S[r, seen_rows], minlength=len(topics))
+            norm2 = np.array(sem_norm2)
+            semantic = np.divide(dots, np.sqrt(norm2), out=np.zeros_like(dots), where=norm2 > 0)
+        candidates = set(lexical)
+        if semantic is not None:
+            candidates |= set(np.flatnonzero(weight * semantic >= mixed_join).tolist())
+        best, best_score = None, 0.0
+        for i in sorted(candidates):
+            if semantic is not None and sem_norm2[i] > 0:
+                score = (weight * semantic[i] + (1 - weight) * lexical.get(i, 0.0)) / mixed_join
+            else:
+                score = lexical.get(i, 0.0) / join
+            if score > best_score:
+                best, best_score = i, score
+        if best is None or best_score < 1.0:
             topics.append(Topic())
+            sem_norm2.append(0.0)
             best = len(topics) - 1
         topics[best].add(d)
+        if r is not None:
+            dot = float(dots[best]) if dots is not None and best < len(dots) else 0.0
+            sem_norm2[best] += 2 * dot + 1.0
+            seen_rows.append(r)
+            seen_topics.append(best)
         for t in d.vec:
             index[t].add(best)
 
     # 2. Sehr ähnliche Themen zusammenführen
     multi = [i for i, tp in enumerate(topics) if len(tp.docs) > 1]
+    pos = {i: a for a, i in enumerate(multi)}
     units = {i: topics[i].unit_centroid() for i in multi}
     top_index: dict[str, set[int]] = defaultdict(set)
     for i in multi:
         for t, _ in sorted(units[i].items(), key=lambda kv: -kv[1])[:15]:
             top_index[t].add(i)
+    sums = np.zeros((len(topics), E.shape[1]), dtype=np.float32)
+    if seen_rows:
+        np.add.at(sums, seen_topics, E[seen_rows])
+    C = sums[multi]
+    norms = np.linalg.norm(C, axis=1)
+    has_sem = norms > 0
+    C = C / np.maximum(norms, 1e-12)[:, None]
+    CC = C @ C.T
     parent = {i: i for i in multi}
 
     def root(i: int) -> int:
@@ -258,9 +307,18 @@ def bundle(docs: list[Doc], join: float = JOIN_THRESHOLD, merge: float = MERGE_T
         return i
 
     for i in multi:
-        for j in {j for t in units[i] for j in top_index.get(t, ()) if j > i}:
-            a, b = units[i], units[j]
-            if sum(w * b.get(t, 0.0) for t, w in a.items()) >= merge:
+        a = pos[i]
+        partners = {j for t in units[i] for j in top_index.get(t, ()) if j > i}
+        if has_sem[a]:
+            partners |= {multi[b] for b in np.flatnonzero(weight * CC[a] >= mixed_merge).tolist() if multi[b] > i}
+        for j in partners:
+            b = pos[j]
+            lex = sum(w * units[j].get(t, 0.0) for t, w in units[i].items())
+            if has_sem[a] and has_sem[b]:
+                close = weight * CC[a, b] + (1 - weight) * lex >= mixed_merge
+            else:
+                close = lex >= merge
+            if close:
                 parent[root(j)] = root(i)
 
     merged: dict[int, Topic] = {}
@@ -270,4 +328,3 @@ def bundle(docs: list[Doc], join: float = JOIN_THRESHOLD, merge: float = MERGE_T
         for d in tp.docs:
             target.add(d)
     return list(merged.values())
-

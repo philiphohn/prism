@@ -11,18 +11,22 @@ import os
 from collections import Counter
 from datetime import timedelta
 
-from .cluster import Topic, cluster
+from . import embed
+from .cluster import Topic, bundle, vectorize
 from .config import Settings
 from .fetch import targets
 from .knowledge import enrich
 from .store import Store, iso, now
 
 
-def topics_in_window(store: Store, settings: Settings) -> list[Topic]:
+def topics_in_window(store: Store, settings: Settings) -> tuple[list[Topic], int, bool]:
+    """Themen im Zeitfenster, Zahl der Artikel und ob Bedeutungsvektoren mitgezählt haben."""
     since = now() - timedelta(hours=settings.window_hours)
     groups = {s.id: s.group for s in settings.sources}
     items = [i for i in store.items_since(since) if i.source_id in groups]
-    return cluster(items, groups)
+    docs = vectorize(items, groups)
+    semantic = embed.attach(docs, settings)
+    return bundle(docs), len(items), semantic
 
 
 def _topic(tp: Topic, core_order: list[str]) -> dict:
@@ -78,7 +82,8 @@ def _outlet_status(store: Store, settings: Settings) -> dict[str, dict]:
 
 def build(store: Store, settings: Settings, knowledge: bool = True) -> dict:
     core_order = [s.id for s in settings.sources if s.group == "kern"]
-    topics = [tp for tp in topics_in_window(store, settings) if len(tp.outlets) >= 2]
+    topics, n_items, semantic = topics_in_window(store, settings)
+    topics = [tp for tp in topics if len(tp.outlets) >= 2]
     data = [_topic(tp, core_order) for tp in topics]
     # Die Website zeigt Themen mit mindestens zwei Kernquellen; der Rest bläht den Export nur auf
     data = [t for t in data if len(t["coverage"]["outletIds"]) >= 2]
@@ -86,15 +91,15 @@ def build(store: Store, settings: Settings, knowledge: bool = True) -> dict:
     if knowledge:
         enrich(data, store, settings)  # Ebene 2: Vorschläge für Fachquellen
     status = _outlet_status(store, settings)
-    since = now() - timedelta(hours=settings.window_hours)
     return {
         "generatedAt": iso(now()),
         "windowHours": settings.window_hours,
         "userAgent": settings.user_agent,
         "stats": {
-            "items": len(store.items_since(since)),
+            "items": n_items,
             "topics": len(data),
             "sources": len(settings.sources),
+            "semantic": semantic,  # Bündelung auch über Bedeutungsvektoren
         },
         "outlets": [
             {

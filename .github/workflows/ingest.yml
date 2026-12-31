@@ -36,11 +36,11 @@ permissions:
 jobs:
   poll:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -48,6 +48,15 @@ jobs:
 
       - name: Abhängigkeiten
         run: pip install -q -r ingest/requirements.txt
+
+      # Gewichte des Sprachmodells für die Bedeutungsvektoren (öffentlich, rund 640 MB),
+      # damit sie nicht bei jedem Lauf neu geladen werden. Schlüssel bei Modellwechsel
+      # in ingest/prism_ingest/embed.py mitändern. Die Vektoren selbst werden nicht
+      # zwischengespeichert, weil Caches öffentlicher Repos nicht ganz privat sind.
+      - uses: actions/cache@v6
+        with:
+          path: ingest/data/models
+          key: modell-jina-embeddings-v2-base-de
 
       - name: Quellen aus Secrets
         env:
@@ -67,6 +76,7 @@ jobs:
           PRISM_DATABASE_URL: ${{ secrets.PRISM_DATABASE_URL }}
           PRISM_BOT_CONTACT: ${{ secrets.PRISM_BOT_CONTACT }}
           PRISM_DIP_API_KEY: ${{ secrets.PRISM_DIP_API_KEY }}
+          HF_HUB_DISABLE_PROGRESS_BARS: "1"
         run: |
           if [ -z "$PRISM_DATABASE_URL" ] || [ ! -f sources.toml ]; then
             echo "Datenbank oder Quellen nicht eingerichtet, Abruf übersprungen."

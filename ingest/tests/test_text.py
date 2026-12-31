@@ -215,13 +215,22 @@ class EvaluateTest(unittest.TestCase):
         # Schicht „gleich-1“: 100 Paare, Stichprobe 2 (1 richtig); „getrennt-1“: 1000 Paare, 4 bewertet (1 übersehen)
         strata = {"gleich-1": [(True, True), (False, True)],
                   "getrennt-1": [(False, False), (False, False), (False, False), (True, False)]}
-        p, r, f1 = _estimate(strata, {"gleich-1": 100, "getrennt-1": 1000}, extra=0, rate=0.0)
+        p, r, f1 = _estimate(strata, {"gleich-1": 100, "getrennt-1": 1000}, extra=0, extra_true=0.0)
         self.assertAlmostEqual(p, 0.5)
         self.assertAlmostEqual(r, 50 / (50 + 250))
         # Zusätzliche Paare ohne Schicht zählen mit ihrem Anteil nur für die Genauigkeit
-        p2, r2, _ = _estimate(strata, {"gleich-1": 100, "getrennt-1": 1000}, extra=100, rate=0.5)
+        p2, r2, _ = _estimate(strata, {"gleich-1": 100, "getrennt-1": 1000}, extra=100, extra_true=50.0)
         self.assertAlmostEqual(p2, (50 + 50) / 200)
         self.assertAlmostEqual(r2, r)
+
+    def test_check_series_count_only_for_their_region(self):
+        from prism_ingest.evaluate import _extra_true
+
+        # 100 Paare abgedeckt (Anteil 0,9), 900 außerhalb aller Serien: dort gilt der Anteil aller Prüfpaare
+        covered = [True] * 9 * 2 + [False] * 2
+        self.assertAlmostEqual(_extra_true([(100, covered)], 900, covered, covered), 1000 * 0.9)
+        # zu wenige Prüfpaare im Bereich: Anteil aller Prüfpaare
+        self.assertAlmostEqual(_extra_true([(100, [False] * 3)], 0, [True] * 10, [True] * 10), 100.0)
 
     def test_allocation_prefers_large_uncertain_strata(self):
         from prism_ingest.evaluate import _allocate
@@ -265,6 +274,57 @@ class EvaluateTest(unittest.TestCase):
                                                              for i, v in enumerate(["j", "Nein", "?", ""])),
                             encoding="utf-8")
             self.assertEqual([r["label"] for r in read_pairs(path)], [True, False, None, None])
+
+
+class SemanticTest(unittest.TestCase):
+    def _items(self, pairs):
+        t0 = datetime.now(timezone.utc).replace(microsecond=0)
+        return [Item(url=f"https://{src}.de/{i}", source_id=src, title=title, published=t0 + timedelta(minutes=i),
+                     keywords=[], agency=None, via="feed", first_seen=t0 + timedelta(minutes=i),
+                     last_seen=t0 + timedelta(minutes=i))
+                for i, (src, title) in enumerate(pairs)]
+
+    def test_meaning_joins_headlines_without_shared_terms(self):
+        import numpy as np
+
+        from prism_ingest.cluster import bundle, vectorize
+
+        docs = vectorize(self._items([("a", "Havanna unter Beschuss"), ("b", "Luftschlag gegen Kuba")]), {})
+        for d in docs:
+            d.emb = np.array([1.0, 0.0], dtype=np.float32)
+        self.assertEqual(len(bundle(docs)), 1)
+        self.assertEqual(len(bundle(docs, weight=0)), 0)  # ohne gemeinsame Begriffe kein Thema
+
+    def test_opted_out_source_is_not_embedded_and_cache_is_reused(self):
+        import tempfile
+        from pathlib import Path
+
+        from prism_ingest import embed
+        from prism_ingest.cluster import vectorize
+        from prism_ingest.config import Settings
+
+        calls = []
+
+        def fake(texts):
+            calls.append(list(texts))
+            return [[1.0, float(len(t))] for t in texts]
+
+        with tempfile.TemporaryDirectory() as d:
+            sources = (Source(id="a", name="A", group="kern", kind="", spectrum="", owner="", feeds=()),
+                       Source(id="b", name="B", group="kern", kind="", spectrum="", owner="", feeds=(),
+                              llm_allowed=False))
+            settings = Settings(user_agent="t", feed_interval_minutes=10, sitemap_interval_minutes=30,
+                                window_hours=48, retention_days=14, data_dir=Path(d), sources=sources)
+            items = self._items([("a", "Erste Meldung"), ("b", "Zweite Meldung")])
+            docs = vectorize(items, {})
+            self.assertTrue(embed.attach(docs, settings, fake))
+            self.assertEqual(calls, [["Erste Meldung"]])
+            self.assertIsNotNone(docs[0].emb)
+            self.assertIsNone(docs[1].emb)
+            again = vectorize(items, {})
+            embed.attach(again, settings, fake)
+            self.assertEqual(len(calls), 1)  # aus dem Zwischenspeicher
+            self.assertAlmostEqual(float(again[0].emb @ docs[0].emb), 1.0, places=3)
 
 
 if __name__ == "__main__":

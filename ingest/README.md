@@ -88,21 +88,22 @@ Eine Quelle neu aufnehmen:
 | Datensparsamkeit | gespeichert werden nur Überschrift, URL, Zeitstempel, Schlagworte und eine Agenturkennung; keine Teaser, keine Autorennamen, keine Bilder |
 | Löschfrist | Einträge werden nach 14 Tagen gelöscht (§ 44b Abs. 2 UrhG) |
 | Anzeige | `radar.json` enthält keine Überschriften; die Oberfläche zeigt eigene Themenbezeichnungen und Links |
-| Lizenzvorbehalte | `llm_allowed = false` markiert Quellen, deren Inhalte nicht in Sprachmodelle dürfen (z. B. RSL-Lizenzdatei mit `ai-input`). Derzeit nutzt der Abruf ohnehin kein Sprachmodell |
+| Lizenzvorbehalte | `llm_allowed = false` markiert Quellen, deren Inhalte nicht in Sprachmodelle dürfen (z. B. RSL-Lizenzdatei mit `ai-input`). Ihre Überschriften gehen nicht in das Modell für die Bedeutungsvektoren und werden nur über Begriffe gebündelt |
 
 ## Wie die Themen entstehen
 
-Es wird kein Sprachmodell verwendet. Der Ablauf:
+Kein Text geht an einen externen KI-Dienst. Für die Bedeutung der Überschriften läuft ein kleines offenes Sprachmodell im Abruf selbst. Der Ablauf:
 
 1. **Begriffe je Artikel:** aus Überschrift, Dachzeile (z. B. „Krieg in der Ukraine: …“), Schlagworten aus Feed und Sitemap und dem URL-Slug.
    - Umlaute werden wie in URLs ausgeschrieben (ä → ae).
    - Deutsche Endungen werden leicht gekürzt.
    - Stoppwörter und interne CMS-Schlagworte fallen weg, etwa „Team First“ oder „2news“.
 2. **Gewichtung** nach TF-IDF über alle Artikel der letzten 48 Stunden.
-3. **Bündeln:** Jeder Artikel wird in zeitlicher Reihenfolge dem ähnlichsten Thema zugeordnet (Kosinus-Ähnlichkeit ≥ 0,30), sonst eröffnet er ein neues. Danach werden sehr ähnliche Themen zusammengeführt (≥ 0,40).
-4. **Bezeichnung:** die gewichtigsten Substantive des Themas. Namen wie „Harry Potter“ bleiben zusammen.
-5. **Kategorie:** die Mehrheitsrubrik aus den URL-Pfaden (`/politik/`, `/wirtschaft/` …). Sport, Unterhaltung und Ratgeber werden markiert.
-6. **Agenturmeldungen:** Erkannt werden sie an Agenturkennungen im Feed (`dc:source`), an Agenturpfaden (`/newsticker/dpa_nt/`) und an gleichlautenden Überschriften verschiedener Medien. Als agenturabhängig gilt ein Medium nur, wenn alle seine Artikel zum Thema betroffen sind.
+3. **Bedeutung je Überschrift:** [jina-embeddings-v2-base-de](https://huggingface.co/jinaai/jina-embeddings-v2-base-de) (Deutsch und Englisch, Apache 2.0) macht aus jeder Überschrift einen Bedeutungsvektor. So finden auch „Luftschlag gegen Havanna“ und „US-Angriff auf Kuba“ zusammen. Das Modell läuft über [fastembed](https://github.com/qdrant/fastembed) auf der CPU, die Gewichte (rund 640 MB) liegen in `data/models/`. Quellen mit `llm_allowed = false` werden nicht eingebettet. Fehlt das Modell, bündelt PRISM nur über Begriffe.
+4. **Bündeln:** Jeder Artikel wird in zeitlicher Reihenfolge dem ähnlichsten Thema zugeordnet, sonst eröffnet er ein neues. Danach werden sehr ähnliche Themen zusammengeführt. Die Ähnlichkeit ist je zur Hälfte Begriff und Bedeutung (Kosinus, Zuordnen ab 0,42, Zusammenführen ab 0,45). Wo ein Artikel oder Thema keinen Bedeutungsvektor hat, zählen nur die Begriffe (ab 0,30 bzw. 0,40).
+5. **Bezeichnung:** die gewichtigsten Substantive des Themas. Namen wie „Harry Potter“ bleiben zusammen.
+6. **Kategorie:** die Mehrheitsrubrik aus den URL-Pfaden (`/politik/`, `/wirtschaft/` …). Sport, Unterhaltung und Ratgeber werden markiert.
+7. **Agenturmeldungen:** Erkannt werden sie an Agenturkennungen im Feed (`dc:source`), an Agenturpfaden (`/newsticker/dpa_nt/`) und an gleichlautenden Überschriften verschiedener Medien. Als agenturabhängig gilt ein Medium nur, wenn alle seine Artikel zum Thema betroffen sind.
 
 Die Parameter stehen oben in `prism_ingest/cluster.py`.
 
@@ -112,8 +113,8 @@ Ob die Bündelung gut ist, wird an Artikelpaaren gemessen, die Menschen bewerten
 
 1. **Stichprobe ziehen:** `npm run ingest -- paare` zieht Paare aus verschiedenen Medien, 25 je Schicht. Die Schichten ergeben sich aus der Ähnlichkeit und daraus, ob die aktuelle Einstellung die Artikel zusammenlegt. So landen vor allem Grenzfälle in der Stichprobe.
 2. **Bewerten:** in der Spalte `gleiches_thema` je Paar `j`, `n` oder `?` eintragen, z. B. in LibreOffice oder Excel (als CSV, UTF-8 speichern). Ähnlichkeit und Schicht beim Bewerten nicht beachten.
-3. **Auswerten:** `npm run ingest -- bewerten` zeigt Genauigkeit und Vollständigkeit der aktuellen Einstellung. Mit `--raster` werden viele Schwellen verglichen, einzelne Einstellungen als Argument, z. B. `bewerten 0.28/0.40`.
-4. **Nachziehen:** `paare --mehr 100` ergänzt Paare dort, wo eine Schicht groß und ihr Ergebnis unsicher ist. `paare --mehr 40 --pruefen 0.28/0.35` zieht Prüfpaare aus den Paaren ohne gemeinsame Begriffe, die erst diese Einstellung zusammenlegt.
+3. **Auswerten:** `npm run ingest -- bewerten` zeigt Genauigkeit und Vollständigkeit der aktuellen Einstellung. Mit `--raster` werden viele Schwellen verglichen, einzelne Einstellungen als Argument: `bewerten 0.50/0.40/0.55` (Gewicht der Bedeutung/Zuordnen/Zusammenführen) oder `bewerten 0.30/0.40` (nur Begriffe).
+4. **Nachziehen:** `paare --mehr 100` ergänzt Paare dort, wo eine Schicht groß und ihr Ergebnis unsicher ist. `paare --mehr 40 --pruefen 0.50/0.40/0.55` zieht Prüfpaare aus den Paaren ohne gemeinsame Begriffe, die erst diese Einstellung zusammenlegt. Jede Einstellung wird mit den Prüfpaaren gemessen, die sie selbst zusammenlegt.
 
 **Was die Zahlen bedeuten:**
 
@@ -123,7 +124,14 @@ Ob die Bündelung gut ist, wird an Artikelpaaren gemessen, die Menschen bewerten
 
 **Was als dasselbe Thema gilt:** dasselbe Ereignis oder dieselbe Nachrichtenlage, samt Reaktionen, Folgen und Hintergründen. Beispiel: der US-Angriff auf Kuba, die Sitzung des UN-Sicherheitsrats dazu und die Reaktion der Bundesregierung. Dauerthemen wie der Ukraine-Krieg zerfallen in einzelne Geschichten, etwa einen Gefangenenaustausch oder einen bestimmten Angriff. Nicht dasselbe Thema sind dasselbe Sachgebiet (zwei verschiedene Unfälle), dieselbe Person in anderem Zusammenhang und gleichartige Serviceartikel ohne gemeinsamen Anlass.
 
-**Stand 30.12.2026:** 391 Paare, bewertet während der Entwicklung, noch nicht von der Redaktion. Mit 0,30/0,40 liegt die Genauigkeit bei 77 % und die Vollständigkeit bei 60 %. Vorher, mit 0,32/0,45, waren es 81 % und 48 %. Die meisten verbleibenden Fehler sind Zersplitterungen großer Themen mit vielen Blickwinkeln und lose Sammelthemen aus Regional- und Servicemeldungen.
+**Stand 31.12.2026:** 474 bewertete Paare aus der Stichprobe vom 30.12., davon 120 Prüfpaare in drei Serien. Bewertet während der Entwicklung, noch nicht von der Redaktion.
+
+| Einstellung | Genauigkeit | Vollständigkeit | F1 (90-%-Intervall) |
+|---|---|---|---|
+| nur Begriffe, 0,30/0,40 | 83 % | 63 % | 0,72 (0,66–0,76) |
+| Begriffe und Bedeutung, 0,50/0,42/0,45 (aktuell) | 91 % | 82 % | 0,86 (0,82–0,90) |
+
+Mit Bedeutung legt PRISM also deutlich mehr zusammengehörige Artikel zusammen und irrt dabei seltener. Verglichen wurden drei Modelle (jina-embeddings-v2-base-de, paraphrase-multilingual-MiniLM-L12-v2 und -mpnet-base-v2); das deutsche Modell lag vorn. Nur über Bedeutung, ohne Begriffe, entstehen Sammelthemen aus allem, was politisch klingt (Genauigkeit um 30 %). Schlagworte zusätzlich zur Überschrift ins Modell zu geben, brachte nichts. Die Werte für 0,30/0,40 liegen über den am 30.12. gemessenen (77 %/60 %), weil die neuen Prüfpaare Paare abdecken, die vorher nur geschätzt waren. Die meisten verbleibenden Fehler sind lose Sammelthemen um Dauerthemen und Service rund um Feiertage.
 
 ## Fachquellen (Ebene 2)
 
@@ -145,6 +153,8 @@ Für die 40 Themen mit der höchsten Medienabdeckung (mindestens 3 Kernquellen, 
 
 - **Bezeichnungen:** Sie sind unbearbeitet. Gelegentlich rutscht ein großgeschriebenes Adjektiv vom Satzanfang hinein.
 - **Lose Bündel:** Lose verwandte Artikel können ein gemeinsames Thema bilden, etwa mehrere Meldungen aus Sachsen-Anhalt oder Personen mit gleichem Vornamen.
-- **Große Themen zerfallen:** Teilaspekte mit eigenem Vokabular landen manchmal in einem eigenen Thema. Etwa vier von zehn zusammengehörigen Paaren werden nicht zusammengelegt.
+- **Große Themen zerfallen:** Teilaspekte mit eigenem Vokabular landen manchmal in einem eigenen Thema. Knapp jedes fünfte zusammengehörige Paar wird nicht zusammengelegt.
+- **Sammelthemen:** Dauerthemen wie der Ukraine-Krieg bilden eher ein großes Thema, statt in einzelne Geschichten zu zerfallen. Rund um Feiertage rutschen Servicemeldungen hinein, etwa Öffnungszeiten an Silvester.
+- **Rechenzeit:** Online werden alle Überschriften des Zeitfensters bei jedem Lauf neu eingebettet, rund ein bis zwei Minuten. Die Vektoren liegen nicht im Cache von GitHub Actions, weil der bei öffentlichen Repos nicht ganz privat ist. Lokal liegen sie in `data/vectors.npz`.
 - **Ungleiche Erfassung:** Medien mit News-Sitemap werden vollständiger erfasst als Medien mit nur einem Feed.
 - **Feed-Bedingungen:** Manche Medien erlauben ihre Feeds nur für private, nicht-kommerzielle Nutzung. Vor dem Livebetrieb braucht es dort eine Erlaubnis. Das wird im Feld `note` der Quelle vermerkt.

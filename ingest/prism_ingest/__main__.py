@@ -49,6 +49,7 @@ def cmd_poll(store, settings, args) -> None:
         errors = [(i, st["last_error"]) for i, st in enumerate(states, 1) if st["last_error"]]
         print(f"Abruf abgeschlossen: {new} neue Einträge, {len(data['topics'])} Themen, "
               f"{len(errors)} von {len(states)} Feeds mit Fehler")
+        print("Bündelung: Begriffe und Bedeutung" if data["stats"]["semantic"] else "Bündelung: nur Begriffe")
         for i, error in errors:
             print(f"  Feed Nr. {i}: {_error_kind(error)}")
 
@@ -88,7 +89,7 @@ def cmd_show(store, settings, args) -> None:
     """Zeigt die erkannten Themen mit Überschriften, nur lokal zur Kontrolle der Bündelung."""
     names = {s.id: s.name for s in settings.sources}
     groups = {s.id: s.group for s in settings.sources}
-    topics = [tp for tp in export.topics_in_window(store, settings) if len(tp.outlets_in("kern")) >= args.min]
+    topics = [tp for tp in export.topics_in_window(store, settings)[0] if len(tp.outlets_in("kern")) >= args.min]
     topics.sort(key=lambda tp: (len(tp.outlets_in("kern")), len(tp.outlets)), reverse=True)
     for tp in topics[: args.limit]:
         cat, off = tp.category()
@@ -126,7 +127,7 @@ def cmd_bewerten(store, settings, args) -> None:
     current = evaluate.current_name()
     specs = [current, *args.variante]
     if args.raster:
-        specs += evaluate.grid([j / 100 for j in range(24, 39, 2)], [m / 100 for m in range(30, 51, 5)])
+        specs += evaluate.grid([0.4, 0.5, 0.6], [j / 100 for j in range(36, 49, 2)], [m / 100 for m in range(45, 66, 5)])
     results = evaluate.score(store, settings, rows, evaluate.variants(list(dict.fromkeys(specs))))
     print(f"{results[0].labeled} bewertete Paare. Intervalle: 90 % der Wiederholungsstichproben.\n")
     print(f"{'Einstellung':<22} {'Genauigkeit':>11} {'Vollständigk.':>13} {'F1':>5} {'F1-Intervall':>13} "
@@ -136,8 +137,8 @@ def cmd_bewerten(store, settings, args) -> None:
         lo, hi = r.delta_range
         print(f"{r.name:<22} {r.precision:>11.0%} {r.recall:>13.0%} {r.f1:>5.2f} "
               f"{r.f1_range[0]:>6.2f}–{r.f1_range[1]:.2f} {lo:>+7.2f}–{hi:+.2f} {r.topics:>6} {r.assumed:>9}{mark}")
-    print("\nEinstellung: Schwelle fürs Zuordnen / fürs Zusammenführen. Liegt das Δ-Intervall ganz über 0, "
-          "ist die Variante wohl wirklich besser.")
+    print("\nEinstellung: Gewicht der Bedeutung / Schwelle fürs Zuordnen / fürs Zusammenführen; zwei Werte heißen "
+          "nur Begriffe. Liegt das Δ-Intervall ganz über 0, ist die Variante wohl wirklich besser.")
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -165,7 +166,7 @@ def main(argv: list[str] | None = None) -> None:
                     help="mit --mehr: Prüfpaare aus den Paaren, die erst diese Einstellung zusammenlegt")
     sp.add_argument("--neu", action="store_true", help="vorhandene Stichprobe ersetzen")
     sp = sub.add_parser("bewerten", help="Bündelung an den bewerteten Paaren messen")
-    sp.add_argument("variante", nargs="*", help="weitere Einstellungen (Zuordnen/Zusammenführen), z. B. 0.28/0.40")
+    sp.add_argument("variante", nargs="*", help="weitere Einstellungen: Gewicht/Zuordnen/Zusammenführen, z. B. 0.50/0.40/0.55, oder nur Begriffe, z. B. 0.30/0.40")
     sp.add_argument("--raster", action="store_true", help="Schwellenwerte im Raster vergleichen")
     sp.add_argument("--top", type=int, default=15)
     args = p.parse_args(argv)
@@ -173,6 +174,8 @@ def main(argv: list[str] | None = None) -> None:
     level = logging.CRITICAL if args.public_log else logging.WARNING if args.quiet else logging.INFO
     logging.basicConfig(level=level,
                         format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
+    for noisy in ("httpx", "huggingface_hub"):  # Modell-Download protokolliert jede Anfrage
+        logging.getLogger(noisy).setLevel(max(level, logging.WARNING))
     settings = config.load(include_test=not args.no_test)
     store = Store(settings.db_path, settings.database_url)
     try:
