@@ -21,16 +21,36 @@ def _poll(store: Store, settings: config.Settings, force: bool, only: set[str] |
     return fetch.poll(store, settings, force=force, only=only)
 
 
+def _error_kind(error: str) -> str:
+    """Fehlerart ohne Hostnamen oder Inhalte, für öffentliche Logs"""
+    low = error.lower()
+    if error.startswith(("HTTP ", "robots.txt", "Antwort zu groß")):
+        return error
+    if error.startswith("nicht lesbar"):
+        return "nicht lesbar"
+    if "timed out" in low:
+        return "Zeitüberschreitung"
+    if "ssl" in low or "certificate" in low:
+        return "TLS-Fehler"
+    if "name or service" in low or "name resolution" in low or "nodename" in low:
+        return "Name nicht auflösbar"
+    return "Verbindungsfehler"
+
+
 def cmd_poll(store, settings, args) -> None:
     new = _poll(store, settings, args.force, set(args.only.split(",")) if args.only else None)
     data = export.write(store, settings, not args.no_knowledge)
     target = "Datenbank" if store.pg else settings.radar_path
     log.info("%d neue Einträge · %d Themen mit mindestens zwei Medien → %s", new, len(data["topics"]), target)
     if args.public_log:
-        # Öffentliche Logs (GitHub Actions): nur Zahlen, keine Namen oder URLs der Quellen
-        errors = sum(1 for st in store.states() if st["last_error"])
+        # Öffentliche Logs (GitHub Actions): nur Zahlen, keine Namen oder URLs der Quellen.
+        # Fehler nur mit laufender Nummer; welcher Feed das ist, zeigt lokal `status`.
+        states = store.states()
+        errors = [(i, st["last_error"]) for i, st in enumerate(states, 1) if st["last_error"]]
         print(f"Abruf abgeschlossen: {new} neue Einträge, {len(data['topics'])} Themen, "
-              f"{errors} von {len(store.states())} Feeds mit Fehler")
+              f"{len(errors)} von {len(states)} Feeds mit Fehler")
+        for i, error in errors:
+            print(f"  Feed Nr. {i}: {_error_kind(error)}")
 
 
 def cmd_run(store, settings, args) -> None:
@@ -85,9 +105,9 @@ def cmd_show(store, settings, args) -> None:
 
 
 def cmd_status(store, settings, args) -> None:
-    for st in store.states():
+    for i, st in enumerate(store.states(), 1):
         err = f"  ✗ {st['last_error']}" if st["last_error"] else ""
-        print(f"{st['source_id']:<12} {st['kind']:<8} {st['last_status'] or '–':>4}  {st['last_fetch'] or '–':<21} "
+        print(f"{i:>3}  {st['source_id']:<12} {st['kind']:<8} {st['last_status'] or '–':>4}  {st['last_fetch'] or '–':<21} "
               f"nächster: {st['next_fetch'] or '–':<21} {st['last_items'] or 0:>4} Einträge  {st['url']}{err}")
 
 
