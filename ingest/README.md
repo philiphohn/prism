@@ -5,7 +5,7 @@ Ruft die RSS-Feeds und News-Sitemaps der Nachrichtenquellen ab und bündelt ähn
 | Betrieb | Speicher | Abruf | Website liest |
 |---|---|---|---|
 | **lokal** | SQLite (`data/prism.sqlite3`) | `npm run ingest -- poll` oder `run` | `data/radar.json` |
-| **online** | Supabase (PostgreSQL), über `PRISM_DATABASE_URL` | GitHub Actions, alle 15 Minuten von Supabase gestartet | Tabelle `prism_radar` |
+| **online** | Supabase (PostgreSQL), über `PRISM_DATABASE_URL` | GitHub Actions, alle 15 Minuten von Supabase gestartet; Export alle 30 Minuten | Tabelle `prism_radar` |
 
 ## Schnellstart
 
@@ -55,6 +55,7 @@ Hinweise:
 - **Öffentliche Logs:** Die Logs öffentlicher Repos sind öffentlich. Der Workflow läuft deshalb mit `--public-log` und gibt nur Zahlen aus. Fehler stehen dort als „Feed Nr. 5: HTTP 429“. Welcher Feed das ist, zeigt lokal `npm run ingest -- status` in der ersten Spalte, solange die lokalen Quellen dem Secret entsprechen.
 - **Sperren gegen Rechenzentren:** Manche Server drosseln Abrufe von GitHub-Adressen (HTTP 429 oder 403), obwohl sie lokal antworten. Der Abruf wartet dann immer länger, bis zu sechs Stunden. Umgehen wir nicht; abhelfen kann nur eine Freigabe durch den Verlag.
 - **Takt:** GitHubs eigener Zeitplan (`schedule`) startet Läufe seit Herbst 2026 oft Stunden zu spät oder gar nicht, im Dezember 2026 hier über neun Stunden lang keinen einzigen. Über die API gestartete Läufe beginnen nach Sekunden. Deshalb gibt Supabase den Takt vor, der GitHub-Zeitplan bleibt als Rückfall. Laufen beide, wartet ein Lauf auf den anderen und findet kaum fällige Feeds.
+- **Datenvolumen:** Für den Export liest der Lauf das ganze 48-Stunden-Fenster aus Supabase, rund 2,7 MB. Alle 15 Minuten wären das etwa 8 GB im Monat, mehr als die 5 GB des kostenlosen Tarifs. Deshalb exportiert der Workflow nur alle 30 Minuten (`poll --export-every 30`); die Feeds ruft er weiter alle 15 Minuten ab. Den Verbrauch zeigt Supabase unter *Organization → Usage*.
 - **Token erneuern:** Das Token für den Takt läuft nach einem Jahr ab. Dann `supabase-takt.sql` mit neuem Token noch einmal ausführen. Ob der Takt läuft, zeigen die Abfragen am Ende der Datei.
 - **Quellen ändern:** Lokal `sources.toml` anpassen, dann das Secret neu setzen.
 

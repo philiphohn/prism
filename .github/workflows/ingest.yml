@@ -1,7 +1,9 @@
 # Feed-Abruf für das Live-Themenradar (Ebene 1)
 #
-# Läuft alle 15 Minuten, ruft die fälligen Feeds ab und schreibt Artikel-Metadaten und
-# den Export in die Datenbank (Supabase). Die Website auf Vercel liest von dort.
+# Läuft alle 15 Minuten, ruft die fälligen Feeds ab und schreibt Artikel-Metadaten in die
+# Datenbank (Supabase). Neu gebündelt und exportiert wird nur jede halbe Stunde: Dafür liest
+# der Lauf das ganze Zeitfenster aus Supabase, und das kostet Datenvolumen (im kostenlosen
+# Tarif 5 GB im Monat). Die Website auf Vercel liest den Export von dort.
 #
 # Den Takt gibt Supabase vor: pg_cron startet den Workflow über die Dispatch-API, siehe
 # ingest/supabase-takt.sql. GitHubs eigener Zeitplan startet seit Herbst 2026 oft Stunden
@@ -82,4 +84,4 @@ jobs:
             echo "Datenbank oder Quellen nicht eingerichtet, Abruf übersprungen."
             exit 0
           fi
-          python -m prism_ingest --public-log poll
+          python -m prism_ingest --public-log poll --export-every 30

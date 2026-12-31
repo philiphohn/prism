@@ -37,19 +37,35 @@ def _error_kind(error: str) -> str:
     return "Verbindungsfehler"
 
 
+def _export_due(store: Store, every: int) -> tuple[bool, int | None]:
+    """Ob der Export fällig ist, und wie viele Minuten der letzte her ist."""
+    last = store.radar_generated_at()
+    if not every or last is None:
+        return True, None
+    age = int((now() - last).total_seconds() // 60)
+    # 5 Minuten Spielraum, weil der Takt nicht auf die Sekunde startet
+    return age >= every - 5, age
+
+
 def cmd_poll(store, settings, args) -> None:
     new = _poll(store, settings, args.force, set(args.only.split(",")) if args.only else None)
-    data = export.write(store, settings, not args.no_knowledge)
-    target = "Datenbank" if store.pg else settings.radar_path
-    log.info("%d neue Einträge · %d Themen mit mindestens zwei Medien → %s", new, len(data["topics"]), target)
+    due, age = _export_due(store, args.export_every)
+    data = None
+    if due:
+        data = export.write(store, settings, not args.no_knowledge)
+        target = "Datenbank" if store.pg else settings.radar_path
+        log.info("%d neue Einträge · %d Themen mit mindestens zwei Medien → %s", new, len(data["topics"]), target)
+    else:
+        log.info("%d neue Einträge · Export übersprungen, der letzte ist %d Minuten alt", new, age)
     if args.public_log:
         # Öffentliche Logs (GitHub Actions): nur Zahlen, keine Namen oder URLs der Quellen.
         # Fehler nur mit laufender Nummer; welcher Feed das ist, zeigt lokal `status`.
         states = store.states()
         errors = [(i, st["last_error"]) for i, st in enumerate(states, 1) if st["last_error"]]
-        print(f"Abruf abgeschlossen: {new} neue Einträge, {len(data['topics'])} Themen, "
-              f"{len(errors)} von {len(states)} Feeds mit Fehler")
-        print("Bündelung: Begriffe und Bedeutung" if data["stats"]["semantic"] else "Bündelung: nur Begriffe")
+        result = f"{len(data['topics'])} Themen" if data else f"Export übersprungen (letzter vor {age} Min.)"
+        print(f"Abruf abgeschlossen: {new} neue Einträge, {result}, {len(errors)} von {len(states)} Feeds mit Fehler")
+        if data:
+            print("Bündelung: Begriffe und Bedeutung" if data["stats"]["semantic"] else "Bündelung: nur Begriffe")
         for i, error in errors:
             print(f"  Feed Nr. {i}: {_error_kind(error)}")
 
@@ -153,6 +169,8 @@ def main(argv: list[str] | None = None) -> None:
     sp = sub.add_parser("poll", help="fällige Feeds einmal abrufen und exportieren")
     sp.add_argument("--force", action="store_true", help="Zeitplan ignorieren (sparsam verwenden)")
     sp.add_argument("--only", help="nur diese Quellen, z. B. quelle-a,quelle-b")
+    sp.add_argument("--export-every", type=int, default=0, metavar="MIN",
+                    help="Themen nur neu bündeln und exportieren, wenn der letzte Export so alt ist")
     sub.add_parser("run", help="Dauerbetrieb im eingestellten Takt")
     sub.add_parser("export", help="Themen neu bündeln und radar.json schreiben")
     sp = sub.add_parser("show", help="Themen mit Überschriften anzeigen (nur lokal)")

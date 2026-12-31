@@ -279,6 +279,10 @@ class Store:
 
     # ---------- Export ----------
 
+    def radar_generated_at(self) -> datetime | None:
+        row = self._x("SELECT generated_at FROM prism_radar WHERE id = 1").fetchone()
+        return parse_iso(row["generated_at"]) if row else None
+
     def save_radar(self, generated_at: str, data: str) -> None:
         with self.tx():
             self._x(
