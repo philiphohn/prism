@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, BookOpen, ChevronDown, CircleCheck, CircleX, ExternalLink, Link2, Radio, ShieldCheck } from "lucide-react";
+import { AlertTriangle, BookOpen, Bot, ChevronDown, CircleCheck, CircleX, ExternalLink, Link2, Radio, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { CATEGORIES, PROVIDERS } from "@/lib/taxonomy";
@@ -253,6 +253,14 @@ function TopicCard({ topic: t, core, byId, generatedAt }: {
       )}
 
       {t.knowledge && <Knowledge sources={t.knowledge.sources} queries={t.knowledge.queries} />}
+      {t.draft && (
+        <Link
+          href={`/redaktion/live/entwurf/${t.draft.id}`}
+          className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-violet-soft px-3 py-1 text-xs font-medium text-violet-ink hover:brightness-95"
+        >
+          <Bot className="h-3.5 w-3.5" aria-hidden="true" /> KI-Entwurf prüfen ({t.draft.claims} Aussagen, ungeprüft)
+        </Link>
+      )}
 
       <button
         type="button"

@@ -16,6 +16,10 @@
 #   PRISM_SOURCES_TEST_TOML  Inhalt von ingest/sources-test.toml
 #   PRISM_BOT_CONTACT        Kontakt für den User-Agent, z. B. "mailto:…"
 #   PRISM_DIP_API_KEY        eigener Schlüssel für die Bundestag-DIP-API (sonst der öffentliche)
+#   PRISM_GEMINI_API_KEY     Google AI Studio, für Entwürfe von Wissenskarten (Ebene 3)
+#   PRISM_CLOUDFLARE_ACCOUNT, PRISM_CLOUDFLARE_TOKEN   Workers AI, Ersatz für Gemini
+# Repository-Variable (Settings → Secrets and variables → Actions → Variables):
+#   PRISM_ENTWUERFE          Entwürfe je Export, z. B. 2; ohne Variable keine Entwürfe
 #
 # Das Repo ist öffentlich und damit auch die Logs: Der Abruf läuft mit --public-log und
 # gibt nur Zahlen aus, keine Namen oder URLs der Quellen.
@@ -78,10 +82,14 @@ jobs:
           PRISM_DATABASE_URL: ${{ secrets.PRISM_DATABASE_URL }}
           PRISM_BOT_CONTACT: ${{ secrets.PRISM_BOT_CONTACT }}
           PRISM_DIP_API_KEY: ${{ secrets.PRISM_DIP_API_KEY }}
+          PRISM_GEMINI_API_KEY: ${{ secrets.PRISM_GEMINI_API_KEY }}
+          PRISM_CLOUDFLARE_ACCOUNT: ${{ secrets.PRISM_CLOUDFLARE_ACCOUNT }}
+          PRISM_CLOUDFLARE_TOKEN: ${{ secrets.PRISM_CLOUDFLARE_TOKEN }}
+          ENTWUERFE: ${{ vars.PRISM_ENTWUERFE || '0' }}
           HF_HUB_DISABLE_PROGRESS_BARS: "1"
         run: |
           if [ -z "$PRISM_DATABASE_URL" ] || [ ! -f sources.toml ]; then
             echo "Datenbank oder Quellen nicht eingerichtet, Abruf übersprungen."
             exit 0
           fi
-          python -m prism_ingest --public-log poll --export-every 30
+          python -m prism_ingest --public-log poll --export-every 30 --entwuerfe "$ENTWUERFE"

@@ -66,6 +66,8 @@ export interface RadarTopic {
   labelTerms?: string[];
   /** nur für die Themen mit der höchsten Medienabdeckung */
   knowledge?: { sources: RadarSource[]; queries: Record<string, string> };
+  /** Ebene 3: Es liegt ein ungeprüfter KI-Entwurf vor */
+  draft?: { id: string; generatedAt: string; model: string; claims: number };
 }
 
 export interface RadarData {
@@ -82,7 +84,7 @@ export const RADAR_FILE = process.env.PRISM_RADAR_FILE ?? path.join(process.cwd(
 
 let client: postgres.Sql | null = null;
 
-function database(): postgres.Sql | null {
+export function database(): postgres.Sql | null {
   const url = process.env.PRISM_DATABASE_URL;
   if (!url) return null;
   const local = /@(localhost|127\.0\.0\.1)[:/]/.test(url);

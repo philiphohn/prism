@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-TABLES = ("prism_items", "prism_fetch_state", "prism_robots", "prism_radar", "prism_lookup")
+TABLES = ("prism_items", "prism_fetch_state", "prism_robots", "prism_radar", "prism_lookup", "prism_drafts")
 
 # Zeitstempel als ISO-8601-Text (UTC), damit SQLite und PostgreSQL gleich vergleichen
 SCHEMA = """
@@ -66,6 +66,16 @@ CREATE TABLE IF NOT EXISTS prism_lookup (
   key        TEXT PRIMARY KEY,
   fetched_at TEXT NOT NULL,
   data       TEXT NOT NULL
+);
+
+-- Entwürfe für Wissenskarten (Ebene 3), ungeprüft, je Thema der neueste
+CREATE TABLE IF NOT EXISTS prism_drafts (
+  topic_id     TEXT PRIMARY KEY,
+  generated_at TEXT NOT NULL,
+  model        TEXT NOT NULL,
+  claims       INTEGER NOT NULL,
+  articles     TEXT NOT NULL,  -- Kurzschlüssel der Artikel, um das Thema wiederzufinden
+  data         TEXT NOT NULL
 )
 """
 
@@ -223,6 +233,7 @@ class Store:
             n += self._x(f"DELETE FROM prism_items WHERE source_id NOT IN ({marks})", known).rowcount
             self._x(f"DELETE FROM prism_fetch_state WHERE source_id NOT IN ({marks})", known)
             self._x("DELETE FROM prism_lookup WHERE fetched_at < ?", (iso(now() - timedelta(days=30)),))
+            self._x("DELETE FROM prism_drafts WHERE generated_at < ?", (cutoff,))
         return n
 
     def counts_by_source(self, since: datetime) -> dict[str, int]:
@@ -277,7 +288,29 @@ class Store:
                 (key, iso(now()), data),
             )
 
+    # ---------- Entwürfe (Ebene 3) ----------
+
+    def save_draft(self, topic_id: str, generated_at: str, model: str, claims: int, articles: list[str],
+                   data: str) -> None:
+        with self.tx():
+            self._x(
+                "INSERT INTO prism_drafts (topic_id, generated_at, model, claims, articles, data) VALUES (?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT (topic_id) DO UPDATE SET generated_at = excluded.generated_at, model = excluded.model, "
+                "claims = excluded.claims, articles = excluded.articles, data = excluded.data",
+                (topic_id, generated_at, model, claims, json.dumps(articles), data),
+            )
+
+    def draft_index(self) -> dict[str, dict]:
+        """Kurzinfo je Entwurf samt Artikelschlüsseln, ohne den Inhalt zu laden."""
+        rows = self._x("SELECT topic_id, generated_at, model, claims, articles FROM prism_drafts").fetchall()
+        return {r["topic_id"]: {"generatedAt": r["generated_at"], "model": r["model"], "claims": r["claims"],
+                                "articles": set(json.loads(r["articles"]))} for r in rows}
+
     # ---------- Export ----------
+
+    def radar(self) -> dict | None:
+        row = self._x("SELECT data FROM prism_radar WHERE id = 1").fetchone()
+        return json.loads(row["data"]) if row else None
 
     def radar_generated_at(self) -> datetime | None:
         row = self._x("SELECT generated_at FROM prism_radar WHERE id = 1").fetchone()

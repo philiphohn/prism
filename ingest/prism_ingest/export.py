@@ -11,7 +11,7 @@ import os
 from collections import Counter
 from datetime import timedelta
 
-from . import embed
+from . import drafts, embed
 from .cluster import Topic, bundle, vectorize
 from .config import Settings
 from .fetch import targets
@@ -90,6 +90,7 @@ def build(store: Store, settings: Settings, knowledge: bool = True) -> dict:
     data.sort(key=lambda t: (len(t["coverage"]["outletIds"]), len(t["testOutletIds"]), t["lastSeen"]), reverse=True)
     if knowledge:
         enrich(data, store, settings)  # Ebene 2: Vorschläge für Fachquellen
+    drafts.mark(data, store)  # Ebene 3: Hinweis auf vorhandene Entwürfe
     status = _outlet_status(store, settings)
     return {
         "generatedAt": iso(now()),
@@ -112,8 +113,8 @@ def build(store: Store, settings: Settings, knowledge: bool = True) -> dict:
     }
 
 
-def write(store: Store, settings: Settings, knowledge: bool = True) -> dict:
-    data = build(store, settings, knowledge)
+def write(store: Store, settings: Settings, knowledge: bool = True, data: dict | None = None) -> dict:
+    data = data or build(store, settings, knowledge)
     text = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
     store.save_radar(data["generatedAt"], text)  # Quelle für die Website auf Vercel
     if store.pg:

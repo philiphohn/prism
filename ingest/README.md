@@ -27,6 +27,7 @@ Weitere Befehle:
 | `npm run ingest -- show` | Erkannte Themen **mit Überschriften**, nur lokal im Terminal, zum Prüfen der Bündelung |
 | `npm run ingest -- export` | Themen neu bündeln, ohne abzurufen |
 | `npm run ingest -- paare` / `bewerten` | Bündelung an bewerteten Artikelpaaren messen, siehe [Bündelung messen](#bündelung-messen) |
+| `npm run ingest -- entwerfen` | Entwürfe für Wissenskarten, siehe [Ebene 3](#entwürfe-für-wissenskarten-ebene-3) |
 | `npm run ingest -- --no-test poll` | nur Kernquellen, ohne `sources-test.toml` |
 
 Voraussetzung ist Python 3.11 oder neuer. Tests: `cd ingest && .venv/bin/python -m unittest discover -s tests -t .`
@@ -149,6 +150,31 @@ Für die 40 Themen mit der höchsten Medienabdeckung (mindestens 3 Kernquellen, 
 - **OpenAlex:** Ist `PRISM_BOT_CONTACT` eine `mailto:`-Adresse, nutzt OpenAlex den schnelleren „polite pool“.
 - **Abschalten:** mit `--no-knowledge`.
 - **Destatis** folgt später, weil die GENESIS-API eine Registrierung braucht.
+
+## Entwürfe für Wissenskarten (Ebene 3)
+
+Zu den meistbeachteten Themen (mindestens 5 Kernquellen und Vorschläge aus Ebene 2) schreibt ein Sprachmodell einen Entwurf für eine Wissenskarte. Die Redaktion prüft ihn unter `/redaktion/live/entwurf/<id>`; das Live-Radar verlinkt ihn am Thema. Veröffentlicht wird nichts automatisch (`prism_ingest/drafts.py`).
+
+1. **Quellen:** Zu jedem DIP-Vorgang bis zu zwei Drucksachen im Volltext, bevorzugt Antworten der Bundesregierung, Gesetzentwürfe und Beschlussempfehlungen; dazu die Kurzfassungen der OpenAlex-Treffer. **Medientexte gehen nie an das Modell.** Fragen für die Fragestunde fallen weg, Namen einzelner Abgeordneter werden entfernt, die Fraktion bleibt.
+2. **Textstellen:** Die Texte werden in Abschnitte von rund 700 Zeichen zerlegt. Die 28 passendsten (höchstens 6 je Quelle) wählt das Bedeutungsmodell aus Ebene 1 aus.
+3. **Entwurf:** Das Modell prüft zuerst, welche Quellen passen. Dann schreibt es vier bis zehn Aussagen in den Abschnitten „Warum ist das relevant?“, „Was sagt die Wissenschaft?“, „Zahlen und Fakten“ und „Perspektiven“, jede mit Textstelle, wörtlichem Zitat und Evidenzstatus.
+4. **Automatische Prüfung:** Steht das Zitat wörtlich in der Textstelle? Ist es lang genug? Nennt eine Aussage aus einem Antrag oder einer Anfrage deren Urheber, und ist sie als Meinung markiert? Was nicht passt, bekommt einen Hinweis und eine niedrigere Belegstärke.
+
+**Anbieter:** Solange PRISM keine Förderung hat, laufen die Entwürfe über freie Kontingente, die laut ihren Bedingungen nicht mit Anfragen trainieren (Recherche vom 31.12.2026):
+
+| Anbieter | Modell | Freies Kontingent | Hinweis |
+|---|---|---|---|
+| Google AI Studio (`PRISM_GEMINI_API_KEY`) | gemini-3.5-flash-lite | nicht veröffentlicht, laut Forum rund 500 Anfragen am Tag | Für Nutzer im EWR gelten die Datenbedingungen der bezahlten Stufe auch im freien Kontingent. Die Klausel, dass Angebote für Nutzer im EWR nur bezahlte Dienste nutzen dürfen, ist vor dem Livebetrieb zu prüfen. |
+| Cloudflare Workers AI (`PRISM_CLOUDFLARE_ACCOUNT`, `PRISM_CLOUDFLARE_TOKEN`) | Gemma 4 26B | 10.000 „Neurons“ am Tag, rund 35 Entwürfe | Ersatz, wenn Gemini ausfällt |
+| OVHcloud AI Endpoints (`PRISM_LLM_ORDER=ovh`) | z. B. Llama 3.3 70B | anonym nur eine Anfrage je Modell und Tag | nur zum Ausprobieren ohne Schlüssel |
+
+Nicht mehr nutzbar oder ungeeignet: GitHub Models (eingestellt), Mistral (keine freie API), Groq (8.000 Tokens je Minute), NVIDIA (trainiert mit Anfragen).
+
+**Einschalten:** Schlüssel als Secret hinterlegen und die Repository-Variable `PRISM_ENTWUERFE` setzen, z. B. auf 2 (Entwürfe je Export). Höchstens 16 Entwürfe am Tag, je Thema einer pro 24 Stunden.
+
+**Lokal:** `npm run ingest -- entwerfen --liste` zeigt die infrage kommenden Themen, `entwerfen --thema <id>` erzeugt einen Entwurf, `--nur-dip` lässt OpenAlex weg. Entwürfe liegen dann in `data/drafts/`.
+
+**Stand 31.12.2026:** Getestet mit Llama 3.3 70B über OVHcloud, nur mit Drucksachen. Der Entwurf zum Kuba-Thema hatte vier belegte Aussagen. Eine davon schrieb eine Einschätzung aus dem Antrag der Linken der US-Regierung zu; das erkennt jetzt die automatische Prüfung. Gemini ist noch nicht getestet, weil der Schlüssel fehlt.
 
 ## Bekannte Grenzen
 

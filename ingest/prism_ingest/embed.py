@@ -28,7 +28,13 @@ KEEP_EXTRA = timedelta(hours=24)
 Embedder = Callable[[list[str]], "list"]
 
 
+_model: Embedder | None = None
+
+
 def _fastembed(settings: Settings) -> Embedder | None:
+    global _model
+    if _model is not None:
+        return _model
     try:
         from fastembed import TextEmbedding
     except ImportError:
@@ -41,7 +47,19 @@ def _fastembed(settings: Settings) -> Embedder | None:
     except Exception as e:  # Download oder Laden gescheitert: lieber ohne Vektoren weiter
         log.warning("Modell %s nicht ladbar (%s), Bündelung nur über Begriffe", MODEL, e)
         return None
-    return lambda texts: list(model.embed(texts, batch_size=64))
+    _model = lambda texts: list(model.embed(texts, batch_size=64))  # noqa: E731
+    return _model
+
+
+def texts(values: list[str], settings: Settings):
+    """Normierte Bedeutungsvektoren für beliebige Texte (z. B. Textstellen), oder None ohne Modell."""
+    import numpy as np
+
+    embedder = _fastembed(settings)
+    if embedder is None:
+        return None
+    vecs = np.asarray(embedder(values), dtype=np.float32)
+    return vecs / np.maximum(np.linalg.norm(vecs, axis=1, keepdims=True), 1e-12)
 
 
 def _key(url: str) -> str:

@@ -1,4 +1,4 @@
-"""Kommandozeile: python -m prism_ingest {poll,run,export,show,status,paare,bewerten}"""
+"""Kommandozeile: python -m prism_ingest {poll,run,export,entwerfen,show,status,paare,bewerten}"""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import signal
 import sys
 import time
 
-from . import config, evaluate, export, fetch
+from . import config, drafts, evaluate, export, fetch
 from .store import Store, now
 
 log = logging.getLogger("prism_ingest")
@@ -51,10 +51,16 @@ def cmd_poll(store, settings, args) -> None:
     new = _poll(store, settings, args.force, set(args.only.split(",")) if args.only else None)
     due, age = _export_due(store, args.export_every)
     data = None
+    made = 0
     if due:
         data = export.write(store, settings, not args.no_knowledge)
         target = "Datenbank" if store.pg else settings.radar_path
         log.info("%d neue Einträge · %d Themen mit mindestens zwei Medien → %s", new, len(data["topics"]), target)
+        if args.entwuerfe:
+            made = drafts.generate(data["topics"], store, settings, args.entwuerfe)
+            if made:
+                drafts.mark(data["topics"], store)
+                export.write(store, settings, data=data)
     else:
         log.info("%d neue Einträge · Export übersprungen, der letzte ist %d Minuten alt", new, age)
     if args.public_log:
@@ -66,6 +72,8 @@ def cmd_poll(store, settings, args) -> None:
         print(f"Abruf abgeschlossen: {new} neue Einträge, {result}, {len(errors)} von {len(states)} Feeds mit Fehler")
         if data:
             print("Bündelung: Begriffe und Bedeutung" if data["stats"]["semantic"] else "Bündelung: nur Begriffe")
+        if args.entwuerfe and data:
+            print(f"Entwürfe für Wissenskarten: {made} neu")
         for i, error in errors:
             print(f"  Feed Nr. {i}: {_error_kind(error)}")
 
@@ -94,6 +102,22 @@ def cmd_run(store, settings, args) -> None:
             if stop:
                 break
             time.sleep(1)
+
+
+def cmd_entwerfen(store, settings, args) -> None:
+    """Entwürfe für Wissenskarten aus dem letzten Export erzeugen (Ebene 3)."""
+    data = store.radar()
+    if not data:
+        raise SystemExit("Noch kein Export vorhanden. Zuerst: poll")
+    if args.liste:
+        for t in drafts.eligible(data["topics"]):
+            print(f"{t['id']}  {len(t['coverage']['outletIds'])} Kern  {t['label']}")
+        return
+    made = drafts.generate(data["topics"], store, settings, args.max, args.thema, args.nur_dip)
+    if made:
+        drafts.mark(data["topics"], store)
+        export.write(store, settings, data=data)
+    print(f"{made} Entwürfe erzeugt")
 
 
 def cmd_export(store, settings, args) -> None:
@@ -171,6 +195,13 @@ def main(argv: list[str] | None = None) -> None:
     sp.add_argument("--only", help="nur diese Quellen, z. B. quelle-a,quelle-b")
     sp.add_argument("--export-every", type=int, default=0, metavar="MIN",
                     help="Themen nur neu bündeln und exportieren, wenn der letzte Export so alt ist")
+    sp.add_argument("--entwuerfe", type=int, default=0, metavar="N",
+                    help="nach dem Export bis zu N Entwürfe für Wissenskarten erzeugen (Ebene 3)")
+    sp = sub.add_parser("entwerfen", help="Entwürfe für Wissenskarten aus dem letzten Export erzeugen")
+    sp.add_argument("--max", type=int, default=1, help="höchstens so viele Entwürfe")
+    sp.add_argument("--thema", help="nur für dieses Thema (ID aus --liste)")
+    sp.add_argument("--liste", action="store_true", help="infrage kommende Themen zeigen")
+    sp.add_argument("--nur-dip", action="store_true", help="nur Bundestag-Drucksachen, keine Kurzfassungen aus OpenAlex")
     sub.add_parser("run", help="Dauerbetrieb im eingestellten Takt")
     sub.add_parser("export", help="Themen neu bündeln und radar.json schreiben")
     sp = sub.add_parser("show", help="Themen mit Überschriften anzeigen (nur lokal)")
@@ -197,7 +228,7 @@ def main(argv: list[str] | None = None) -> None:
     settings = config.load(include_test=not args.no_test)
     store = Store(settings.db_path, settings.database_url)
     try:
-        commands = {"poll": cmd_poll, "run": cmd_run, "export": cmd_export, "show": cmd_show, "status": cmd_status,
+        commands = {"poll": cmd_poll, "run": cmd_run, "export": cmd_export, "entwerfen": cmd_entwerfen, "show": cmd_show, "status": cmd_status,
                     "paare": cmd_paare, "bewerten": cmd_bewerten}
         commands[args.cmd](store, settings, args)
     finally:

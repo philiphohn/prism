@@ -26,6 +26,7 @@ npm run build && npm start
 | Über PRISM | `/ueber` | Vision, Zielgruppe, Architektur, Fahrplan |
 | Redaktion (Demo) | `/redaktion` | Themenradar, KI-Entwürfe, Prüfung jeder Aussage gegen die Textstelle, Bearbeiten, Vier-Augen-Freigabe, Veröffentlichung, Protokoll (lokal gespeichert) |
 | Live-Themenradar | `/redaktion/live` | **Echte Daten:** automatisch gebündelte Themen aus den Feeds der Kernquellen, Medienabdeckung entlang des Spektrums, Agenturhinweise, ungeprüfte Vorschläge für Fachquellen (Bundestag-DIP, OpenAlex), Abrufstatus |
+| Entwurf prüfen | `/redaktion/live/entwurf/[id]` | **Echte Daten:** KI-Entwurf einer Wissenskarte aus Fachquellen, jede Aussage mit Textstelle und Zitat, automatische Prüfung, Prüfung durch die Redaktion (im Browser gespeichert) |
 
 ### Interaktionen
 

@@ -327,5 +327,41 @@ class SemanticTest(unittest.TestCase):
             self.assertAlmostEqual(float(again[0].emb @ docs[0].emb), 1.0, places=3)
 
 
+class DraftTest(unittest.TestCase):
+    def test_names_of_members_are_removed(self):
+        from prism_ingest.drafts import _clean_dip
+
+        text = "Antrag\nder Abgeordneten Erika Muster, Max Beispiel\nund der Fraktion Die Linke\nKuba – Völkerrecht"
+        cleaned = _clean_dip(text)
+        self.assertNotIn("Muster", cleaned)
+        self.assertIn("der Fraktion Die Linke", cleaned)
+
+    def test_quote_must_appear_in_passage(self):
+        from prism_ingest.drafts import _support
+
+        passage = "Seit 1992 verurteilt die UN-Generalversammlung jährlich mit großer Mehrheit die Blockade."
+        self.assertEqual(_support("verurteilt die UN-Generalversammlung jährlich mit großer Mehrheit", passage)[0], 0.9)
+        self.assertLess(_support("Seit 1992", passage)[0], 0.9)  # zu kurz
+        self.assertLess(_support("Die USA haben die Blockade beendet", passage)[0], 0.5)
+
+    def test_positions_need_their_authors(self):
+        from prism_ingest.drafts import _position_flag
+
+        motion = {"kind": "Antrag", "detail": "Fraktion DIE LINKE"}
+        self.assertIsNotNone(_position_flag({"text": "Die USA sehen Kuba als Hinterhof.", "aiEvidence": "meinung"}, motion))
+        self.assertIsNone(_position_flag({"text": "Die Linke fordert Hilfe für Kuba.", "aiEvidence": "meinung"}, motion))
+        self.assertIsNone(_position_flag({"text": "Die Union fordert mehr.", "aiEvidence": "meinung"},
+                                         {"kind": "Antrag", "detail": "Fraktion der CDU/CSU"}))
+
+    def test_draft_follows_its_story_when_topic_id_changes(self):
+        from prism_ingest.drafts import _keys, assign
+
+        old = {"id": "aaaaaaaaaa", "articles": [{"url": f"https://a.de/{i}"} for i in range(10)]}
+        new = {"id": "bbbbbbbbbb", "articles": [{"url": f"https://a.de/{i}"} for i in range(4, 20)]}
+        other = {"id": "cccccccccc", "articles": [{"url": "https://a.de/x"}]}
+        index = {"aaaaaaaaaa": {"generatedAt": "2026-12-31T10:00:00Z", "articles": _keys(old)}}
+        self.assertEqual(assign([new, other], index), {"bbbbbbbbbb": "aaaaaaaaaa"})
+
+
 if __name__ == "__main__":
     unittest.main()

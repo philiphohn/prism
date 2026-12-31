@@ -30,7 +30,9 @@ log = logging.getLogger("prism_ingest")
 # eigenen Schlüssel bei parlamentsdokumentation@bundestag.de beantragen: PRISM_DIP_API_KEY.
 DIP_PUBLIC_KEY = "R2BZaee.DjdCyihKZMf8AOjtScubP2EVydegzjmBIQ"
 
-TTL = {"wikidata": timedelta(days=30), "openalex": timedelta(hours=24), "dip": timedelta(hours=12)}
+TTL = {"wikidata": timedelta(days=30), "openalex": timedelta(hours=24), "dip": timedelta(hours=12),
+       # Ebene 3: Volltexte und Kurzfassungen ändern sich nicht, Vorgänge bekommen neue Drucksachen
+       "dip-vorgang": timedelta(days=2), "dip-text": timedelta(days=30), "openalex-work": timedelta(days=30)}
 MAX_TOPICS = 40  # nur die Themen mit der höchsten Medienabdeckung
 MIN_CORE_OUTLETS = 3
 MAX_NEW_LOOKUPS = 90  # Obergrenze neuer Anfragen je Lauf; der Rest folgt im nächsten

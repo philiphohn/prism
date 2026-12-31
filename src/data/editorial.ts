@@ -14,7 +14,11 @@ export interface DraftClaim {
   aiEvidence: EvidenceLevel;
   /** Konfidenz des Modells, dass die Textstelle die Aussage stützt (0–1) */
   aiSupport: number;
-  source: { provider: SourceProvider; title: string; excerpt: string } | null;
+  source: {
+    provider: SourceProvider; title: string; excerpt: string;
+    /** nur bei echten Entwürfen: wörtliches Zitat, Link und Nummer der Textstelle */
+    quote?: string; url?: string; passage?: string;
+  } | null;
   /** Hinweis der automatischen Plausibilitätsprüfung */
   flag?: string;
 }
