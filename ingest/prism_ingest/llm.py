@@ -10,6 +10,8 @@ Umgebungsvariablen (alle optional):
   PRISM_GEMINI_API_KEY      Google AI Studio; PRISM_GEMINI_MODEL wählt das Modell
   PRISM_CLOUDFLARE_ACCOUNT, PRISM_CLOUDFLARE_TOKEN   Workers AI
   PRISM_OVH_MODEL           OVHcloud AI Endpoints, anonym ohne Schlüssel; nur zum Testen (PRISM_LLM_ORDER=ovh)
+
+Schlüssel testen: `python -m prism_ingest.llm` schickt jedem Anbieter eine kurze Anfrage.
 """
 
 from __future__ import annotations
@@ -74,6 +76,22 @@ def _post(p: Provider, payload: dict) -> dict:
         return json.loads(r.read())
 
 
+def _reason(e: urllib.error.HTTPError) -> str:
+    """Kurzer Grund aus der Fehlerantwort, etwa „API key not valid“. Der Schlüssel steht darin nicht."""
+    try:
+        body = json.loads(e.read())
+    except (ValueError, OSError):
+        return ""
+    if isinstance(body, list) and body:
+        body = body[0]
+    err = body.get("error") if isinstance(body, dict) else None
+    if isinstance(err, dict):
+        return str(err.get("message", ""))[:160]
+    if isinstance(body, dict) and body.get("errors"):  # Cloudflare
+        return "; ".join(str(x.get("message", x)) if isinstance(x, dict) else str(x) for x in body["errors"])[:160]
+    return str(err or "")[:160]
+
+
 def _json(text: str) -> dict:
     """JSON aus der Antwort, auch wenn das Modell Denkspuren oder Codeblöcke drumherum schreibt."""
     text = re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
@@ -110,7 +128,8 @@ def complete_json(system: str, user: str, check=None, max_tokens: int = 12000) -
                 log.info("Entwurf von %s in %.0f s", p.label, time.monotonic() - started)
                 return data, p
             except urllib.error.HTTPError as e:
-                errors.append(f"{p.name}: HTTP {e.code}")
+                reason = _reason(e)
+                errors.append(f"{p.name}: HTTP {e.code}" + (f" ({reason})" if reason else ""))
                 if e.code == 429 and attempt == 0:
                     time.sleep(35)  # Minutengrenze abwarten, dann ein zweiter Versuch
                     continue
@@ -119,3 +138,27 @@ def complete_json(system: str, user: str, check=None, max_tokens: int = 12000) -
                 errors.append(f"{p.name}: {type(e).__name__}: {str(e)[:120]}")
                 break
     raise NoAnswer("; ".join(errors) or "kein Anbieter eingerichtet")
+
+
+def main() -> int:
+    """Schickt jedem eingerichteten Anbieter einzeln eine kurze Anfrage im selben Format wie die Entwürfe."""
+    found = providers()
+    if not found:
+        print("Kein Anbieter eingerichtet.")
+        return 1
+    failed = 0
+    for p in found:
+        os.environ["PRISM_LLM_ORDER"] = p.name
+        started = time.monotonic()
+        try:
+            data, _ = complete_json("Antworte nur mit einem JSON-Objekt.", 'Gib genau {"ok": true} zurück.',
+                                    max_tokens=2000)
+            print(f"{p.label}: Antwort in {time.monotonic() - started:.1f} s, {json.dumps(data)[:60]}")
+        except NoAnswer as e:
+            failed += 1
+            print(f"{p.label}: keine Antwort, {e}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

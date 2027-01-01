@@ -164,13 +164,13 @@ Zu den meistbeachteten Themen (mindestens 5 Kernquellen und Vorschläge aus Eben
 
 | Anbieter | Modell | Freies Kontingent | Hinweis |
 |---|---|---|---|
-| Google AI Studio (`PRISM_GEMINI_API_KEY`) | gemini-3.5-flash-lite | nicht veröffentlicht, laut Forum rund 500 Anfragen am Tag | Für Nutzer im EWR gelten die Datenbedingungen der bezahlten Stufe auch im freien Kontingent. Die Klausel, dass Angebote für Nutzer im EWR nur bezahlte Dienste nutzen dürfen, ist vor dem Livebetrieb zu prüfen. |
+| Google AI Studio (`PRISM_GEMINI_API_KEY`) | gemini-3.5-flash-lite | 500 Anfragen am Tag, 15 je Minute (laut AI Studio, 1.1.2027) | Für Nutzer im EWR gelten die Datenbedingungen der bezahlten Stufe auch im freien Kontingent. Die Klausel, dass Angebote für Nutzer im EWR nur bezahlte Dienste nutzen dürfen, ist vor dem Livebetrieb zu prüfen. |
 | Cloudflare Workers AI (`PRISM_CLOUDFLARE_ACCOUNT`, `PRISM_CLOUDFLARE_TOKEN`) | Gemma 4 26B | 10.000 „Neurons“ am Tag, rund 35 Entwürfe | Ersatz, wenn Gemini ausfällt |
 | OVHcloud AI Endpoints (`PRISM_LLM_ORDER=ovh`) | z. B. Llama 3.3 70B | anonym nur eine Anfrage je Modell und Tag | nur zum Ausprobieren ohne Schlüssel |
 
 Nicht mehr nutzbar oder ungeeignet: GitHub Models (eingestellt), Mistral (keine freie API), Groq (8.000 Tokens je Minute), NVIDIA (trainiert mit Anfragen).
 
-**Einschalten:** Schlüssel als Secret hinterlegen und die Repository-Variable `PRISM_ENTWUERFE` setzen, z. B. auf 2 (Entwürfe je Export). Höchstens 16 Entwürfe am Tag, je Thema einer pro 24 Stunden.
+**Einschalten:** Schlüssel als Secret hinterlegen und die Repository-Variable `PRISM_ENTWUERFE` setzen, z. B. auf 2 (Entwürfe je Export). Höchstens 16 Entwürfe am Tag, je Thema einer pro 24 Stunden. Ob die Schlüssel stimmen, zeigt `gh workflow run anbieter.yml`: Der Workflow schickt jedem Anbieter einzeln eine kurze Anfrage, auch Cloudflare, das im Abruf nur einspringt, wenn Gemini ausfällt. Lokal: `python -m prism_ingest.llm`. Im Log des Abrufs steht, wie viele Entwürfe von welchem Modell kamen, und wenn kein Anbieter geantwortet hat, warum.
 
 **Lokal:** `npm run ingest -- entwerfen --liste` zeigt die infrage kommenden Themen, `entwerfen --thema <id>` erzeugt einen Entwurf, `--nur-dip` lässt OpenAlex weg. Entwürfe liegen dann in `data/drafts/`.
 

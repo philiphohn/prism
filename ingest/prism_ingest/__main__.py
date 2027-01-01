@@ -7,6 +7,7 @@ import logging
 import signal
 import sys
 import time
+from collections import Counter
 
 from . import config, drafts, evaluate, export, fetch
 from .store import Store, now
@@ -51,13 +52,13 @@ def cmd_poll(store, settings, args) -> None:
     new = _poll(store, settings, args.force, set(args.only.split(",")) if args.only else None)
     due, age = _export_due(store, args.export_every)
     data = None
-    made = 0
+    made, draft_error = [], None
     if due:
         data = export.write(store, settings, not args.no_knowledge)
         target = "Datenbank" if store.pg else settings.radar_path
         log.info("%d neue Einträge · %d Themen mit mindestens zwei Medien → %s", new, len(data["topics"]), target)
         if args.entwuerfe:
-            made = drafts.generate(data["topics"], store, settings, args.entwuerfe)
+            made, draft_error = drafts.generate(data["topics"], store, settings, args.entwuerfe)
             if made:
                 drafts.mark(data["topics"], store)
                 export.write(store, settings, data=data)
@@ -73,7 +74,11 @@ def cmd_poll(store, settings, args) -> None:
         if data:
             print("Bündelung: Begriffe und Bedeutung" if data["stats"]["semantic"] else "Bündelung: nur Begriffe")
         if args.entwuerfe and data:
-            print(f"Entwürfe für Wissenskarten: {made} neu")
+            models = ", ".join(f"{n}× {m}" for m, n in Counter(made).items())
+            print(f"Entwürfe für Wissenskarten: {len(made)} neu" + (f" ({models})" if models else ""))
+            if draft_error:
+                # nur Anbieter und Fehlerart, keine Themen
+                print(f"  Kein Anbieter hat geantwortet: {draft_error}")
         for i, error in errors:
             print(f"  Feed Nr. {i}: {_error_kind(error)}")
 
@@ -113,11 +118,11 @@ def cmd_entwerfen(store, settings, args) -> None:
         for t in drafts.eligible(data["topics"]):
             print(f"{t['id']}  {len(t['coverage']['outletIds'])} Kern  {t['label']}")
         return
-    made = drafts.generate(data["topics"], store, settings, args.max, args.thema, args.nur_dip)
+    made, error = drafts.generate(data["topics"], store, settings, args.max, args.thema, args.nur_dip)
     if made:
         drafts.mark(data["topics"], store)
         export.write(store, settings, data=data)
-    print(f"{made} Entwürfe erzeugt")
+    print(f"{len(made)} Entwürfe erzeugt" + (f", danach keine Antwort: {error}" if error else ""))
 
 
 def cmd_export(store, settings, args) -> None:

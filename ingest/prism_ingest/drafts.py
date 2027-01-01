@@ -335,16 +335,19 @@ def eligible(topics: list[dict]) -> list[dict]:
 
 
 def generate(topics: list[dict], store: Store, settings: Settings, limit: int, only: str | None = None,
-             only_dip: bool = False) -> int:
-    """Erzeugt bis zu `limit` neue Entwürfe für die meistbeachteten Themen. Gibt die Zahl zurück."""
+             only_dip: bool = False) -> tuple[list[str], str | None]:
+    """Erzeugt bis zu `limit` neue Entwürfe für die meistbeachteten Themen.
+
+    Gibt die Modelle der neuen Entwürfe zurück und, wenn kein Anbieter geantwortet hat, die Fehler.
+    """
     index = store.draft_index()
     since = iso(now() - REFRESH)
     recent = {i: d for i, d in index.items() if d["generatedAt"] >= since}
     covered = assign(topics, recent)  # Themen mit frischem Entwurf
     budget = min(limit, MAX_PER_DAY - len(recent))
-    made = 0
+    made: list[str] = []
     for t in eligible(topics) if not only else [t for t in topics if t["id"] == only]:
-        if made >= budget:
+        if len(made) >= budget:
             break
         if t["id"] in covered and not only:
             continue
@@ -352,7 +355,7 @@ def generate(topics: list[dict], store: Store, settings: Settings, limit: int, o
             draft = build(t, store, settings, only_dip)
         except llm.NoAnswer as e:
             log.warning("Kein Entwurf für %s: %s", t["label"], e)
-            break  # alle Anbieter erschöpft, im nächsten Lauf weiter
+            return made, str(e)  # alle Anbieter erschöpft, im nächsten Lauf weiter
         if draft is None:
             log.info("Keine Textstellen für %s", t["label"])
             continue
@@ -362,8 +365,8 @@ def generate(topics: list[dict], store: Store, settings: Settings, limit: int, o
             path = settings.data_dir / "drafts" / f"{t['id']}.json"
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(draft, ensure_ascii=False, indent=1), encoding="utf-8")
-        made += 1
-    return made
+        made.append(draft["model"])
+    return made, None
 
 
 def mark(topics: list[dict], store: Store) -> None:

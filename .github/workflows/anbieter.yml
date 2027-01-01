@@ -1,0 +1,33 @@
+# Testanfrage an die Sprachmodelle für Entwürfe (Ebene 3)
+#
+# Schickt jedem eingerichteten Anbieter einzeln eine kurze Anfrage, etwa nach einem neuen
+# Schlüssel. Im Abruf kommt Cloudflare nur zum Zug, wenn Gemini ausfällt; ob der Token
+# stimmt, zeigt deshalb erst dieser Test. Nur von Hand: `gh workflow run anbieter.yml`.
+# Braucht keine Datenbank und keine Quellen, das Log enthält nur Anbieter und Fehlerart.
+
+name: Sprachmodelle testen
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Testanfrage je Anbieter
+        working-directory: ingest
+        env:
+          PRISM_GEMINI_API_KEY: ${{ secrets.PRISM_GEMINI_API_KEY }}
+          PRISM_CLOUDFLARE_ACCOUNT: ${{ secrets.PRISM_CLOUDFLARE_ACCOUNT }}
+          PRISM_CLOUDFLARE_TOKEN: ${{ secrets.PRISM_CLOUDFLARE_TOKEN }}
+        run: python -m prism_ingest.llm
