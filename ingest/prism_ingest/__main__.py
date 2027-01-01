@@ -74,8 +74,13 @@ def cmd_poll(store, settings, args) -> None:
         if data:
             print("Bündelung: Begriffe und Bedeutung" if data["stats"]["semantic"] else "Bündelung: nur Begriffe")
         if args.entwuerfe and data:
-            models = ", ".join(f"{n}× {m}" for m, n in Counter(made).items())
+            models = ", ".join(f"{n}× {m}" for m, n in Counter(d["model"] for d in made).items())
             print(f"Entwürfe für Wissenskarten: {len(made)} neu" + (f" ({models})" if models else ""))
+            for d in made:
+                flagged = sum(1 for c in d["claims"] if c.get("flag"))
+                fits = sum(1 for q in d["sources"] if q.get("fits"))
+                print(f"  {len(d['claims'])} Aussagen, {flagged} mit Hinweis der Prüfung,"
+                      f" {fits} von {len(d['sources'])} Quellen passend")
             if draft_error:
                 # nur Anbieter und Fehlerart, keine Themen
                 print(f"  Kein Anbieter hat geantwortet: {draft_error}")

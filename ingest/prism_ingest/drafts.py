@@ -335,17 +335,17 @@ def eligible(topics: list[dict]) -> list[dict]:
 
 
 def generate(topics: list[dict], store: Store, settings: Settings, limit: int, only: str | None = None,
-             only_dip: bool = False) -> tuple[list[str], str | None]:
+             only_dip: bool = False) -> tuple[list[dict], str | None]:
     """Erzeugt bis zu `limit` neue Entwürfe für die meistbeachteten Themen.
 
-    Gibt die Modelle der neuen Entwürfe zurück und, wenn kein Anbieter geantwortet hat, die Fehler.
+    Gibt die neuen Entwürfe zurück und, wenn kein Anbieter geantwortet hat, die Fehler.
     """
     index = store.draft_index()
     since = iso(now() - REFRESH)
     recent = {i: d for i, d in index.items() if d["generatedAt"] >= since}
     covered = assign(topics, recent)  # Themen mit frischem Entwurf
     budget = min(limit, MAX_PER_DAY - len(recent))
-    made: list[str] = []
+    made: list[dict] = []
     for t in eligible(topics) if not only else [t for t in topics if t["id"] == only]:
         if len(made) >= budget:
             break
@@ -365,7 +365,7 @@ def generate(topics: list[dict], store: Store, settings: Settings, limit: int, o
             path = settings.data_dir / "drafts" / f"{t['id']}.json"
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(draft, ensure_ascii=False, indent=1), encoding="utf-8")
-        made.append(draft["model"])
+        made.append(draft)
     return made, None
 
 
