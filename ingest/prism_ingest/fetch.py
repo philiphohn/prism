@@ -92,6 +92,7 @@ class Robots:
     """
 
     def __init__(self, status: int, body: str):
+        self.status = status
         self.parser = Protego.parse(body) if status == 200 else None
         self.allow_all = status != 200 and 400 <= status < 500 and status not in (401, 403, 429)
 
@@ -182,10 +183,16 @@ class Fetcher:
 
         rp = self.robots(host)
         if not rp.can_fetch(self.robot_token, t.url):
-            log.warning("%s: robots.txt verbietet %s", t.source.id, t.url)
+            if rp.status == 200:
+                error, retry = "robots.txt verbietet den Abruf", ROBOTS_TTL
+            elif 400 <= rp.status < 500:  # 401, 403, 429: der Server weist Bots ab
+                error, retry = f"robots.txt: HTTP {rp.status}", ROBOTS_TTL
+            else:  # Server- oder Netzfehler, vielleicht nur kurz
+                error = f"robots.txt nicht erreichbar ({f'HTTP {rp.status}' if rp.status else 'Verbindungsfehler'})"
+                retry = timedelta(hours=1)
+            log.warning("%s: %s, %s", t.source.id, error, t.url)
             self.store.save_state(t.url, **base, last_fetch=iso(started), last_status=-1,
-                                  last_error="robots.txt verbietet den Abruf",
-                                  next_fetch=iso(started + ROBOTS_TTL))
+                                  last_error=error, next_fetch=iso(started + retry))
             return 0
 
         self._wait_for(host, rp.crawl_delay(self.robot_token))
