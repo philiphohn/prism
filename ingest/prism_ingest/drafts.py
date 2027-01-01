@@ -28,9 +28,10 @@ from .store import Store, iso, now
 
 log = logging.getLogger("prism_ingest")
 
-MAX_PER_DAY = 16  # schont die freien Kontingente
+MAX_PER_DAY = 16  # Entwürfe mit Aussagen; Versuche ohne begrenzt der Takt (Limit je Export)
 MIN_CORE_OUTLETS = 5  # nur Themen, über die viele Kernquellen berichten
 REFRESH = timedelta(hours=24)
+RETRY_EMPTY = timedelta(hours=6)  # Versuch ohne passende Quelle: später mit neuen Vorschlägen noch einmal
 # Themen-IDs ändern sich, wenn der älteste Artikel aus dem Zeitfenster fällt. Ein Entwurf gehört
 # zu dem Thema, das den größten Teil seiner Artikel enthält, mindestens diesen Anteil.
 MIN_OVERLAP = 0.3
@@ -46,14 +47,16 @@ DOC_ORDER = ("Antwort", "Gesetzentwurf", "Beschlussempfehlung und Bericht", "Ber
 # Fragen für die Fragestunde: viele Themen auf einmal, je Frage mit Namen der Abgeordneten
 SKIP_TYPES = {"Fragen"}
 # Drucksachen, die die Sicht ihrer Urheber wiedergeben, nicht festgestellte Tatsachen
-POSITION_TYPES = {"Antrag", "Entschließungsantrag", "Kleine Anfrage", "Große Anfrage", "Änderungsantrag"}
+POSITION_TYPES = {"Antrag": "einem Antrag", "Entschließungsantrag": "einem Entschließungsantrag",
+                  "Kleine Anfrage": "einer Kleinen Anfrage", "Große Anfrage": "einer Großen Anfrage",
+                  "Änderungsantrag": "einem Änderungsantrag"}  # Drucksachentyp → „Stammt aus …“
 MIN_QUOTE_WORDS = 6
 
 SYSTEM = """Du bereitest für die Redaktion von PRISM den Entwurf einer Wissenskarte vor. PRISM erklärt aktuelle Themen sachlich, ausgewogen und belegt jede Aussage. Eine Redakteurin prüft jede Aussage, bevor etwas erscheint.
 
 Regeln:
 1. Verwende ausschließlich die nummerierten Textstellen. Kein Vorwissen, keine Vermutungen, keine Aussagen über das aktuelle Ereignis selbst: Medientexte liegen dir nicht vor.
-2. Prüfe zuerst jede Quelle: Passt sie zum Thema? Nicht passende Quellen nicht verwenden.
+2. Prüfe zuerst jede Quelle: Passt sie zum Thema? Sie passt, wenn sie Hintergrund dazu liefert: dieselbe Sache oder dasselbe Politikfeld, frühere oder vergleichbare Maßnahmen, Zahlen, Studien oder Positionen dazu. Das aktuelle Ereignis selbst muss sie nicht behandeln, sie darf auch älter sein. Sie passt nicht, wenn nur ein Wort übereinstimmt, etwa derselbe Name oder Ort bei anderem Inhalt. Nicht passende Quellen nicht verwenden.
 3. Jede Aussage ist ein bis zwei Sätze lang, neutral und auf Deutsch. Bei Forderungen, Bewertungen und Positionen steht dabei, wer sie vertritt, etwa „Die Fraktion Die Linke fordert …“ oder „Die Bundesregierung erklärt …“.
 4. Anträge, Anfragen und Entschließungsanträge geben die Sicht ihrer Urheber wieder (siehe Quellenliste). Alles daraus, auch Zahlen und Tatsachen, ist als deren Darstellung zu kennzeichnen („laut Antrag der Fraktion …“) und hat die Evidenz „meinung“.
 5. Jede Aussage belegt genau eine Textstelle (Feld „textstelle“, z. B. „Q2.4“) mit einem wörtlichen Zitat daraus (Feld „zitat“, 8 bis 25 Wörter, unverändert abgeschrieben). Das Zitat muss die ganze Aussage tragen.
@@ -87,10 +90,31 @@ def _clean_dip(text: str) -> str:
     return _without_names(" ".join(lines))
 
 
-def _without_names(text: str) -> str:
-    """Datensparsam: einzelne Abgeordnete weglassen, die Fraktion genügt."""
+# Name einer Person: optional Titel, dann ein bis vier großgeschriebene Wörter (auch „von“, „zu“ …)
+_NAME = r"(?:(?:Dr|Prof)\.\s*(?:h\.\s*c\.\s*)?)*[A-ZÄÖÜ][\w'’-]+(?:\s+(?:(?:von|van|de|zu|der|den|dem)\s+)*[A-ZÄÖÜ][\w'’-]+){0,3}"
+_ROLE = r"(?:Parlamentarischen\s+)?(?:Staatssekretär(?:s|in)|Staatsminister(?:s|in)|Bundesminister(?:s|in))"
+
+
+def _without_names(text: str, header: bool = True) -> str:
+    """Datensparsam: einzelne Abgeordnete und Regierungsmitglieder weglassen, Fraktion und Amt genügen.
+
+    `header=False` für schon bereinigte Texte: Die Regel für den Kopf einer Kleinen Anfrage
+    träfe dort sonst eine spätere Stelle und schnitte Text heraus.
+    """
     text = re.sub(r"\s+", " ", text).strip()
-    return re.sub(r"der Abgeordneten\b.{0,1500}?(?:\s(?:und\s+)?der\s+Fraktion)", "der Fraktion", text, count=1)
+    # Kopf einer Kleinen Anfrage: „der Abgeordneten A, B, C und der Fraktion …“
+    if header:
+        head, rest = text[:2500], text[2500:]
+        text = re.sub(r"der Abgeordneten\b.{0,1500}?(?:\s(?:und\s+)?der\s+Fraktion)", "der Fraktion", head, count=1) + rest
+    # Verzeichnis der Fragenden: „Name, Vorname, Dr. (Fraktion) . . . . 101“
+    text = re.sub(r"[A-ZÄÖÜ][\w'’-]+(?:\s[\w'’-]+){0,2},\s[A-ZÄÖÜ][\w'’ .,-]{1,40}?\s*\([^()]{2,40}\)\s*(?:\.\s*){2,}\d+\s*",
+                  "", text)
+    # Schriftliche Fragen: „14. Abgeordneter Vorname Name (Fraktion)“
+    text = re.sub(rf"\bAbgeordnete[rn]?\s+{_NAME}\s*\(([^()]{{2,40}})\)", r"Frage aus der Fraktion \1:", text)
+    # Verweise: „Schriftliche Frage 74 der Abgeordneten Vorname Name auf Bundestagsdrucksache …“
+    text = re.sub(rf"\b(der|des|dem)\s+(Abgeordnete[nr]?)\s+{_NAME}(?=\s+(?:auf|vom|zu|in|an|aus)\b|[,.;)])", r"\1 \2", text)
+    # „Antwort des Parlamentarischen Staatssekretärs Vorname Name vom …“
+    return re.sub(rf"\b(des|der)\s+({_ROLE})\s+{_NAME}(?=\s+vom\b|\s+auf\b|[,.])", r"\1 \2", text)
 
 
 def _chunks(text: str, size: int = PASSAGE_CHARS) -> list[str]:
@@ -151,7 +175,8 @@ class Sources:
             who = ", ".join(u for u in d["urheber"] if u) or "Deutscher Bundestag"
             out.append({"provider": "Bundestag-DIP", "title": f"{d['typ']} {d['nummer']}: {_without_names(t['titel'] or s['title'])}",
                         "url": d["pdf"] or s["url"], "date": d["datum"], "kind": d["typ"], "detail": who,
-                        "attribution": "Deutscher Bundestag/Bundesrat – DIP", "text": t["text"]})
+                        "attribution": "Deutscher Bundestag/Bundesrat – DIP",
+                        "text": _without_names(t["text"], header=False)})  # auch ältere Einträge im Cache
         return out
 
     def openalex(self, s: dict) -> list[dict]:
@@ -240,10 +265,11 @@ def _position_flag(claim: dict, source: dict) -> str | None:
     if {"cdu", "csu"} & names:
         names.add("union")
     text = claim["text"].lower()
+    origin = POSITION_TYPES[source["kind"]]
     if names and not any(re.search(rf"\b{re.escape(n)}\b", text) for n in names):
-        return f"Stammt aus einem {source['kind']} ({source['detail']}). Als deren Sicht kennzeichnen."
+        return f"Stammt aus {origin} ({source['detail']}). Als deren Sicht kennzeichnen."
     if claim["aiEvidence"] != "meinung":
-        return f"Stammt aus einem {source['kind']}: Evidenzstatus „Meinungsäußerung“ prüfen."
+        return f"Stammt aus {origin}: Evidenzstatus „Meinungsäußerung“ prüfen."
     return None
 
 
@@ -341,10 +367,11 @@ def generate(topics: list[dict], store: Store, settings: Settings, limit: int, o
     Gibt die neuen Entwürfe zurück und, wenn kein Anbieter geantwortet hat, die Fehler.
     """
     index = store.draft_index()
-    since = iso(now() - REFRESH)
-    recent = {i: d for i, d in index.items() if d["generatedAt"] >= since}
+    since, retry = iso(now() - REFRESH), iso(now() - RETRY_EMPTY)
+    recent = {i: d for i, d in index.items() if d["generatedAt"] >= (since if d["claims"] else retry)}
     covered = assign(topics, recent)  # Themen mit frischem Entwurf
-    budget = min(limit, MAX_PER_DAY - len(recent))
+    # Versuche ohne Aussagen (keine Quelle passt) zählen nicht zum Tageslimit, sperren das Thema aber
+    budget = min(limit, MAX_PER_DAY - sum(1 for d in recent.values() if d["claims"]))
     made: list[dict] = []
     for t in eligible(topics) if not only else [t for t in topics if t["id"] == only]:
         if len(made) >= budget:

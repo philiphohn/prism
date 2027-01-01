@@ -258,7 +258,8 @@ function TopicCard({ topic: t, core, byId, generatedAt }: {
           href={`/redaktion/live/entwurf/${t.draft.id}`}
           className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-violet-soft px-3 py-1 text-xs font-medium text-violet-ink hover:brightness-95"
         >
-          <Bot className="h-3.5 w-3.5" aria-hidden="true" /> KI-Entwurf prüfen ({t.draft.claims} Aussagen, ungeprüft)
+          <Bot className="h-3.5 w-3.5" aria-hidden="true" />
+          {t.draft.claims ? `KI-Entwurf prüfen (${t.draft.claims} Aussagen, ungeprüft)` : "KI: keine passende Fachquelle"}
         </Link>
       )}
 

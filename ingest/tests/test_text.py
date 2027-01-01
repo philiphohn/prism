@@ -336,6 +336,19 @@ class DraftTest(unittest.TestCase):
         self.assertNotIn("Muster", cleaned)
         self.assertIn("der Fraktion Die Linke", cleaned)
 
+    def test_names_in_written_questions_are_removed(self):
+        from prism_ingest.drafts import _clean_dip
+
+        text = ("Verzeichnis der Fragenden Muster, Erika, Dr. (AfD) . . . . . 12\n"
+                "12. Abgeordnete\nDr. Erika von der Muster\n(AfD)\nWie hoch sind die Preise?\n"
+                "Antwort des Parlamentarischen Staatssekretärs Max Beispiel vom 5. November 2026\n"
+                "Siehe Frage 7 der Abgeordneten Erika Muster auf Drucksache 21/1.")
+        cleaned = _clean_dip(text)
+        self.assertNotIn("Muster", cleaned)
+        self.assertNotIn("Beispiel", cleaned)
+        self.assertIn("Frage aus der Fraktion AfD: Wie hoch", cleaned)
+        self.assertIn("Antwort des Parlamentarischen Staatssekretärs vom 5. November", cleaned)
+
     def test_quote_must_appear_in_passage(self):
         from prism_ingest.drafts import _support
 
